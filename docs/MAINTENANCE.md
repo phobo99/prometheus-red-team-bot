@@ -3,10 +3,9 @@
 ## 📊 Current State
 
 **PROMPTHEUS Stats:**
-- 📁 28 Python files
-- 📝 ~4,374 lines of code
-- 🧪 181 tests
-- 🏗️ Well-structured (16 core modules)
+- 📁 ~69 Python files in `promptheus/` (plus `apps/`)
+- 🧪 ~767 collected tests under `tests/` (run `pytest` for the live count)
+- 🏗️ Core package in `promptheus/`; delivery surfaces in `apps/`; tests in `tests/`
 
 ---
 
@@ -24,11 +23,11 @@ pip install vulture
 # Create config: vulture.ini
 [vulture]
 min_confidence = 60
-paths = packages/core/promptheus
+paths = promptheus
 exclude = venv/,__pycache__/,dist/,build/
 
 # Run regularly
-vulture packages/core/promptheus --min-confidence 80
+vulture promptheus --min-confidence 80
 ```
 
 **Schedule:** Run monthly or before major releases
@@ -47,7 +46,6 @@ Run this checklist quarterly:
 
 ```bash
 # 1. Find unused imports
-cd packages/core
 python3 -m pyflakes promptheus/ | grep "imported but unused"
 
 # 2. Find files without imports (potentially unused)
@@ -197,7 +195,6 @@ pip-audit  # or: pip install pip-audit
 
 ```bash
 # Check package size
-cd packages/core
 python3 -m build
 ls -lh dist/
 
@@ -234,13 +231,13 @@ warn_unused_configs = true
 **Run regularly:**
 ```bash
 # Format
-black packages/core/promptheus
+black promptheus apps
 
 # Lint
-ruff check packages/core/promptheus
+ruff check promptheus apps tests
 
 # Type check
-mypy packages/core/promptheus
+mypy promptheus apps
 ```
 
 ---
@@ -321,9 +318,9 @@ Trigger conditions:
 Required checks before merge:
 - [ ] Security maintainer reviewed and approved the policy change
 - [ ] Policy-lock tests pass:
-  - `pytest packages/core/tests/test_scanner.py -k "full_scan_uses_current_bypass_permission_and_tool_surface"`
-  - `pytest packages/core/tests/test_pr_review.py -k "generate_pr_hypotheses_uses_no_tools_and_bypass_permissions or refine_pr_findings_uses_no_tools_and_bypass_permissions"`
-  - `pytest packages/core/tests/test_hooks.py -k "dast_db_block_denial_payload_has_expected_fields or out_of_repo_read_denial_payload_has_expected_fields"`
+  - `pytest tests/test_scanner_core.py`
+  - `pytest tests/test_pr_review_flow.py tests/test_pr_review_merge.py`
+  - `pytest tests/test_security_hooks.py`
 
 ---
 
@@ -346,14 +343,14 @@ jobs:
       - uses: actions/checkout@v3
       - uses: actions/setup-python@v4
       - run: pip install vulture
-      - run: vulture packages/core/promptheus --min-confidence 80
+      - run: vulture promptheus --min-confidence 80
 
   coverage-check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v3
       - uses: actions/setup-python@v4
-      - run: pip install -e "packages/core[dev]"
+      - run: pip install -e ".[dev]"
       - run: pytest --cov=promptheus --cov-fail-under=80
 
   dependency-audit:
@@ -467,7 +464,7 @@ pip install vulture pytest-cov pip-audit ruff black mypy
 touch .vulture.ini pyproject.toml .github/workflows/maintenance.yml
 
 # Day 4-5: Initial audit
-vulture packages/core/promptheus
+vulture promptheus
 pytest --cov=promptheus --cov-report=html
 ```
 
@@ -558,13 +555,13 @@ Copy this for your monthly reviews:
 pip install vulture pytest-cov
 
 # 2. Run dead code detection
-vulture packages/core/promptheus --min-confidence 80
+vulture promptheus --min-confidence 80
 
 # 3. Check test coverage
 pytest --cov=promptheus --cov-report=term-missing
 
 # 4. Find unused imports
-python3 -m pyflakes packages/core/promptheus/ 2>&1 | grep unused
+python3 -m pyflakes promptheus/ 2>&1 | grep unused
 
 # 5. Review this guide regularly
 cat docs/MAINTENANCE.md

@@ -12,4 +12,4 @@ promptheus scan -u https://your-api.com/chat
 
 Entrypoint: `apps.cli.main:run_app` (also `python -m promptheus`).
 
-Requires: `promptheus[cli]` (or `promptheus[all]`).
+Requires: `promptheus-ai` (CLI is included in the core package; there is no `cli` extra).

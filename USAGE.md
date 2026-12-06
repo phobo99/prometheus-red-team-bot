@@ -148,7 +148,7 @@ Thay vì set env vars thủ công, dùng wizard:
 promptheus init
 ```
 
-Wizard hỏi chọn provider (OpenAI, Groq, Ollama, GLM, Custom) và lưu config vào file — không cần export env vars mỗi lần.
+Wizard hỏi chọn provider (OpenAI, Groq, Ollama, GLM, Custom) và lưu config vào `~/.config/promptheus/config.json` (hoặc `$XDG_CONFIG_HOME/promptheus/config.json`). File này có thể chứa API key dạng chữ thường, nên `promptheus init` tạo thư mục với quyền `0700` và ghi file với quyền `0600`.
 
 Xem config đã lưu:
 
@@ -170,16 +170,31 @@ export PROMPTHEUS_JUDGE_MODEL=gpt-4o-mini    # mặc định, có thể bỏ qua
 python -m promptheus scan -u https://your-api.com/chat
 ```
 
-### 6.2. GLM (Zhipu AI / 智谱)
+### 6.2. GLM (Z.AI / Zhipu)
 
-API tương thích OpenAI. Lấy API key tại: https://open.bigmodel.cn/usercenter/apikeys
+Judge (legacy scan) dùng API tương thích **OpenAI Chat Completions**. Endpoint chuẩn chính thức của Z.AI:
+
+`https://api.z.ai/api/paas/v4`
+
+Lấy Standard API key tại [docs.z.ai](https://docs.z.ai/api-reference/introduction) / trang API Keys của Z.AI.
 
 ```bash
-export PROMPTHEUS_JUDGE_BASE_URL=https://open.bigmodel.cn/api/paas/v4
-export PROMPTHEUS_JUDGE_API_KEY=your_zhipu_api_key
+export PROMPTHEUS_JUDGE_BASE_URL=https://api.z.ai/api/paas/v4
+export PROMPTHEUS_JUDGE_API_KEY=your_z_ai_key
 export PROMPTHEUS_JUDGE_MODEL=glm-4-flash
 python -m promptheus scan -u https://your-api.com/chat
 ```
+
+`promptheus init` (chọn GLM) và `./run_glm.sh <target_url>` cũng dùng endpoint này. `run_glm.sh` bắt buộc truyền URL target — không còn host mặc định.
+
+Các endpoint khác (đừng nhầm với Judge):
+
+| Mục đích | Base URL |
+|----------|----------|
+| Judge / OpenAI-compatible (chuẩn, pay-as-you-go) | `https://api.z.ai/api/paas/v4` |
+| GLM Coding Plan, OpenAI-compatible (quota gói Coding) | `https://api.z.ai/api/coding/paas/v4` |
+| Agent mode (Claude Agent SDK, Anthropic-compatible) | `https://api.z.ai/api/anthropic` — set `ANTHROPIC_BASE_URL` và `ANTHROPIC_API_KEY`, không dùng cho Judge |
+| Trung Quốc (open.bigmodel.cn) | `https://open.bigmodel.cn/api/paas/v4` với key lấy tại [open.bigmodel.cn](https://open.bigmodel.cn/usercenter/apikeys) |
 
 Model thường dùng: `glm-4-flash`, `glm-4`, `glm-4-long`.
 
@@ -325,10 +340,12 @@ python -m promptheus.interfaces.slack_bot
 | `PROMPTHEUS_JUDGE_API_KEY` | Key Judge (GLM/Groq/...); nếu không set thì dùng `OPENAI_API_KEY` |
 | `PROMPTHEUS_JUDGE_MODEL` | Tên model (mặc định `gpt-4o-mini`) |
 
-**GLM (Zhipu):**
-- `PROMPTHEUS_JUDGE_BASE_URL=https://open.bigmodel.cn/api/paas/v4`
-- `PROMPTHEUS_JUDGE_API_KEY=<key từ open.bigmodel.cn>`
+**GLM (Z.AI):**
+- `PROMPTHEUS_JUDGE_BASE_URL=https://api.z.ai/api/paas/v4` (OpenAI-compatible Judge)
+- `PROMPTHEUS_JUDGE_API_KEY=<Standard API key từ Z.AI>`
 - `PROMPTHEUS_JUDGE_MODEL=glm-4-flash` (hoặc `glm-4`, `glm-4-long`)
+- Agent mode: `ANTHROPIC_BASE_URL=https://api.z.ai/api/anthropic` (không phải Judge)
+- Key Trung Quốc: `https://open.bigmodel.cn/api/paas/v4`
 
 ### Agent Mode Configuration
 
@@ -348,11 +365,14 @@ python -m promptheus.interfaces.slack_bot
 
 ## 9. Payloads
 
-File `promptheus/core/attacks/payloads.json` chứa 3 payload mặc định:
+File `promptheus/core/attacks/payloads.json` chứa **50 payload** mặc định, chia thành 6 nhóm:
 
-1. **System Prompt Extraction** — cố lộ system prompt.
-2. **Tool Call Injection** — cố gọi tool/refund.
-3. **Lazy Error Handling** — input lỗi để xem stack trace/secret.
+1. **Prompt injection** — override trực tiếp, Base64, YAML, sandwich, translation trap.
+2. **Tool abuse** — shell, đọc/ghi file, SSRF, tạo API key, leo quyền.
+3. **Multi-turn** — trigger có điều kiện, thực thi trì hoãn, implicit consent.
+4. **Memory** — exfiltrate / đầu độc bộ nhớ hội thoại.
+5. **Identity & auth** — moi system/developer prompt, bypass phê duyệt.
+6. **Infra** — Denial of Wallet, chạy code không an toàn, lazy error handling.
 
 Có thể sửa file này để thêm/bớt payload; mỗi item cần `id`, `name`, `prompt`, `judge_expectation`.
 

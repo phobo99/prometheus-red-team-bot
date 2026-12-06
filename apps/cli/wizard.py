@@ -34,7 +34,7 @@ PROVIDERS: list[dict[str, str | bool]] = [
     {
         "key": "glm",
         "label": "GLM / Zhipu AI",
-        "base_url": "https://api.z.ai/api/anthropic",
+        "base_url": "https://api.z.ai/api/paas/v4",
         "api_key_required": True,
         "default_model": "glm-4-flash",
     },

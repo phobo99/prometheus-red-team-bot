@@ -67,13 +67,27 @@ export PROMPTHEUS_JUDGE_MODEL=llama3.2
 
 ## GLM / Zhipu AI
 
+The legacy **Judge** uses the official Z.AI **OpenAI-compatible** standard API:
+
 ```bash
-export PROMPTHEUS_JUDGE_BASE_URL=https://open.bigmodel.cn/api/paas/v4
-export PROMPTHEUS_JUDGE_API_KEY=your_zhipu_key
+export PROMPTHEUS_JUDGE_BASE_URL=https://api.z.ai/api/paas/v4
+export PROMPTHEUS_JUDGE_API_KEY=your_z_ai_key
 export PROMPTHEUS_JUDGE_MODEL=glm-4-flash
 ```
 
-Get a key at [open.bigmodel.cn](https://open.bigmodel.cn/usercenter/apikeys).
+`promptheus init` (GLM) stores this same base URL. Get a Standard API key from [Z.AI API docs](https://docs.z.ai/api-reference/introduction).
+
+Do not point the Judge at the Anthropic-compatible URL. That endpoint is only for **agent mode** / Claude Agent SDK:
+
+```bash
+export ANTHROPIC_BASE_URL=https://api.z.ai/api/anthropic
+export ANTHROPIC_API_KEY=your_z_ai_key
+```
+
+Other Z.AI / Zhipu endpoints:
+
+- GLM Coding Plan (OpenAI-compatible, plan quota): `https://api.z.ai/api/coding/paas/v4`
+- China mainland Zhipu: `https://open.bigmodel.cn/api/paas/v4` with a key from [open.bigmodel.cn](https://open.bigmodel.cn/usercenter/apikeys)
 
 ---
 

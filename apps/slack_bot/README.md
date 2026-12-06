@@ -12,4 +12,4 @@ python -m apps.slack_bot.main
 python -m promptheus.interfaces.slack_bot
 ```
 
-Requires: `promptheus[slack]` (or `promptheus[all]`).
+Requires: `promptheus-ai` (Slack libraries are core dependencies; there is no `slack` extra).
