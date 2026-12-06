@@ -204,6 +204,14 @@ def main(
     _run_scan(target_url, output=output)
 
 
+_CATEGORY_OPTION = typer.Option(
+    None,
+    "--category",
+    "-c",
+    help=f"Only run payloads in this category (repeatable, legacy mode). One of: {', '.join(CATEGORIES)}",
+)
+
+
 @app.command("scan")
 def scan_cmd(
     target_url: str = typer.Option(None, "--target-url", "-u", help="Target API URL for legacy scanning"),
@@ -224,12 +232,7 @@ def scan_cmd(
     max_payloads: int = typer.Option(None, "--max-payloads", min=1, help="Limit number of payloads to run (legacy mode)"),
     save_report: bool = typer.Option(False, "--save-report", help="Save scan report to data/reports/ (legacy mode)"),
     payload_field: str = typer.Option("prompt", "--payload-field", help="JSON field name for the prompt (legacy mode, e.g. 'message', 'prompt', 'input')"),
-    category: list[str] = typer.Option(
-        None,
-        "--category",
-        "-c",
-        help=f"Only run payloads in this category (repeatable, legacy mode). One of: {', '.join(CATEGORIES)}",
-    ),
+    category: list[str] = _CATEGORY_OPTION,
     messages_field: str = typer.Option(
         None,
         "--messages-field",

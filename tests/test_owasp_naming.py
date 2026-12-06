@@ -49,13 +49,13 @@ def test_readme_uses_official_agentic_title() -> None:
 
 def test_threat_modeling_prompt_lists_official_asi_categories() -> None:
     text = (ROOT / "promptheus/prompts/agents/threat_modeling.txt").read_text(encoding="utf-8")
-    listed = dict(re.findall(r"^- (ASI\d\d): (.+)$", text, re.M))
+    listed = dict(re.findall(r"^- (ASI\d\d): (.+)$", text, re.MULTILINE))
     assert listed == OFFICIAL_ASI
 
 
 def test_llm_top10_reference_matches_official_list() -> None:
     text = (ROOT / "docs/references/OWASP-LLM-Top-10-2026.md").read_text(encoding="utf-8")
-    rows = dict(re.findall(r"^\| (LLM\d\d:2026) \| ([^|]+?) \|", text, re.M))
+    rows = dict(re.findall(r"^\| (LLM\d\d:2026) \| ([^|]+?) \|", text, re.MULTILINE))
     assert rows == OFFICIAL_LLM_2026
-    asi_rows = dict(re.findall(r"^\| (ASI\d\d) \| ([^|]+?) \|", text, re.M))
+    asi_rows = dict(re.findall(r"^\| (ASI\d\d) \| ([^|]+?) \|", text, re.MULTILINE))
     assert asi_rows == OFFICIAL_ASI
