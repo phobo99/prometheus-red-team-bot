@@ -77,6 +77,12 @@ pytest --cov=promptheus --cov=apps --cov-report=html
 
 ## Test Markers
 
+Every test is tagged `unit` or `integration` automatically by `tests/conftest.py`:
+modules listed in `INTEGRATION_MODULES` (CLI runner, FastAPI client, subprocesses,
+git, full scan flows) are `integration`; everything else is `unit`. An explicit
+`@pytest.mark.unit`, `integration` or `e2e` on a test overrides the module default.
+`tests/test_markers.py` fails if a test ends up with neither marker.
+
 Tests are marked with the following markers:
 
 - `@pytest.mark.unit` - Unit tests (fast, isolated)

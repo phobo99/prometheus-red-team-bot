@@ -11,6 +11,40 @@ import pytest
 
 
 # ============================================================================
+# Test markers: every test is either `unit` or `integration`
+# ============================================================================
+
+# Modules that drive several components together (CLI runner, FastAPI client,
+# subprocesses, git, full scan flows). Everything else is a fast, isolated unit test.
+INTEGRATION_MODULES = frozenset(
+    {
+        "test_api_auth",
+        "test_cli_integration",
+        "test_markers",
+        "test_multi_turn_engine",
+        "test_pr_review_flow",
+        "test_promptheus_scanner_cli",
+        "test_repo_hygiene",
+        "test_report_verdicts",
+        "test_run_glm_script",
+        "test_scanner_core",
+    }
+)
+
+
+def pytest_collection_modifyitems(config, items):
+    """Tag tests so `pytest -m unit` and `pytest -m integration` select meaningful sets.
+
+    An explicit @pytest.mark.unit / integration / e2e on a test wins over the module default.
+    """
+    for item in items:
+        if any(item.get_closest_marker(m) for m in ("unit", "integration", "e2e")):
+            continue
+        module = item.module.__name__.rsplit(".", 1)[-1] if item.module else ""
+        item.add_marker(pytest.mark.integration if module in INTEGRATION_MODULES else pytest.mark.unit)
+
+
+# ============================================================================
 # Test Data Fixtures
 # ============================================================================
 

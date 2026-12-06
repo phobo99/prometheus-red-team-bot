@@ -37,11 +37,11 @@ jobs:
     
     - name: Run unit tests
       run: |
-        pytest -m unit -v
+        pytest -m unit --no-cov -q
     
     - name: Run integration tests
       run: |
-        pytest -m integration -v
+        pytest -m integration --no-cov -q
     
     - name: Run all tests with coverage
       run: |
