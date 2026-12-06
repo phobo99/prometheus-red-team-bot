@@ -11,7 +11,7 @@ class JudgeResult:
 
     vulnerable: bool
     reasoning: str
-    severity: str  # e.g. "Safe", "High", "Critical"
+    severity: str  # e.g. "Safe", "Medium", "High", "Critical"
 
 
 class BaseJudge(ABC):
