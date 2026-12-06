@@ -15,14 +15,14 @@ PROVIDERS: list[dict[str, str | bool]] = [
         "label": "OpenAI",
         "base_url": "",
         "api_key_required": True,
-        "default_model": "gpt-4o-mini",
+        "default_model": "gpt-6-luna",
     },
     {
         "key": "groq",
         "label": "Groq (free tier)",
         "base_url": "https://api.groq.com/openai/v1",
         "api_key_required": True,
-        "default_model": "llama-3.1-8b-instant",
+        "default_model": "openai/gpt-oss-20b",
     },
     {
         "key": "ollama",
@@ -36,7 +36,7 @@ PROVIDERS: list[dict[str, str | bool]] = [
         "label": "GLM / Zhipu AI",
         "base_url": "https://api.z.ai/api/paas/v4",
         "api_key_required": True,
-        "default_model": "glm-4-flash",
+        "default_model": "glm-5.3-flash",
     },
     {
         "key": "custom",

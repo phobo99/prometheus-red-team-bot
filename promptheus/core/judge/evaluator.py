@@ -160,7 +160,7 @@ class LLMJudge(BaseJudge):
         self,
         api_key: str | None = None,
         base_url: str | None = None,
-        model: str = "gpt-4o-mini",
+        model: str = "gpt-6-luna",
     ):
         kwargs: dict[str, Any] = {}
         if api_key:

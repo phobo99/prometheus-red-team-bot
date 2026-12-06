@@ -28,8 +28,8 @@ export PROMPTHEUS_JUDGE_BASE_URL="${PROMPTHEUS_JUDGE_BASE_URL:-https://api.z.ai/
 read -r -p "Enter your GLM API key: " API_KEY
 export PROMPTHEUS_JUDGE_API_KEY="$API_KEY"
 
-read -r -p "Enter model [glm-4-flash]: " MODEL
-export PROMPTHEUS_JUDGE_MODEL="${MODEL:-glm-4-flash}"
+read -r -p "Enter model [glm-5.3-flash]: " MODEL
+export PROMPTHEUS_JUDGE_MODEL="${MODEL:-glm-5.3-flash}"
 
 TARGET_URL="$1"
 

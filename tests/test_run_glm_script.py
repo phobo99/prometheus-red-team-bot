@@ -20,3 +20,9 @@ def test_run_glm_requires_explicit_url() -> None:
     assert "Usage:" in result.stderr
     combined = (result.stdout + result.stderr).lower()
     assert "contest.birdeye.fun" not in combined
+
+
+def test_run_glm_defaults_to_current_glm_model() -> None:
+    text = SCRIPT.read_text(encoding="utf-8")
+    assert "glm-5.3-flash" in text
+    assert "glm-4-flash" not in text

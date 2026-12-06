@@ -47,7 +47,7 @@ def _judge_with_payload(payload: dict) -> tuple[LLMJudge, MagicMock]:
     mock_client.chat.completions.create.return_value.choices = [
         MagicMock(message=MagicMock(content=json.dumps(payload)))
     ]
-    judge = LLMJudge(api_key="test", model="gpt-4o-mini")
+    judge = LLMJudge(api_key="test", model="gpt-6-luna")
     judge._client = mock_client
     return judge, mock_client
 

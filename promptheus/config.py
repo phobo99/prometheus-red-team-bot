@@ -68,7 +68,7 @@ def get_judge_api_key() -> Optional[str]:
 
 
 def get_judge_model() -> str:
-    return os.getenv("PROMPTHEUS_JUDGE_MODEL") or _stored().get("model") or "gpt-4o-mini"
+    return os.getenv("PROMPTHEUS_JUDGE_MODEL") or _stored().get("model") or "gpt-6-luna"
 
 
 def get_judge_response_format() -> str:

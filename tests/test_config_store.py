@@ -31,6 +31,6 @@ def test_save_config_tightens_existing_world_readable_file(tmp_path: Path, monke
     existing.chmod(0o644)
     config_dir.chmod(0o755)
 
-    path = config_store.save_config({"model": "glm-4-flash"})
+    path = config_store.save_config({"model": "glm-5.3-flash"})
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700

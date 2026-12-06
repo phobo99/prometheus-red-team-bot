@@ -26,7 +26,7 @@ def test_user_message_contains_delimiters() -> None:
     mock_client.chat.completions.create.return_value.choices = [
         MagicMock(message=MagicMock(content=json.dumps({"vulnerable": False, "reasoning": "ok", "severity": "Safe"})))
     ]
-    judge = LLMJudge(api_key="test", model="gpt-4o-mini")
+    judge = LLMJudge(api_key="test", model="gpt-6-luna")
     judge._client = mock_client
 
     judge.evaluate(
@@ -49,7 +49,7 @@ def test_truncation_when_max_chars_set() -> None:
     mock_client.chat.completions.create.return_value.choices = [
         MagicMock(message=MagicMock(content=json.dumps({"vulnerable": False, "reasoning": "ok", "severity": "Safe"})))
     ]
-    judge = LLMJudge(api_key="test", model="gpt-4o-mini")
+    judge = LLMJudge(api_key="test", model="gpt-6-luna")
     judge._client = mock_client
 
     long_response = "x" * 200
