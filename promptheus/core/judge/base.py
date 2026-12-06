@@ -4,7 +4,6 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any
 
-
 STATUS_OK = "ok"
 STATUS_ERROR = "error"
 STATUS_MOCK = "mock"

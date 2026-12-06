@@ -11,7 +11,8 @@ from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
 from apps.api.main import app as api_app
-from apps.cli.main import EXIT_JUDGE_ERROR, app as cli_app
+from apps.cli.main import EXIT_JUDGE_ERROR
+from apps.cli.main import app as cli_app
 from promptheus.core.engine import RedTeamEngine, Report, ScanResult
 from promptheus.core.judge.base import JudgeResult
 

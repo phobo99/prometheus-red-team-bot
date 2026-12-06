@@ -49,8 +49,8 @@ def test_no_stale_action_majors_remain() -> None:
 
 def test_codecov_uses_files_input() -> None:
     # codecov-action v5+ removed the `file` input in favour of `files`.
-    assert re.search(r"^\s*files:\s*\./coverage\.xml", TESTS, re.M)
-    assert not re.search(r"^\s*file:\s", TESTS, re.M)
+    assert re.search(r"^\s*files:\s*\./coverage\.xml", TESTS, re.MULTILINE)
+    assert not re.search(r"^\s*file:\s", TESTS, re.MULTILINE)
 
 
 def test_release_python_is_supported() -> None:

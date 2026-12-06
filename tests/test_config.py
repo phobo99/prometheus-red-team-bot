@@ -188,7 +188,7 @@ def test_default_judge_model_is_gpt_6_luna(monkeypatch) -> None:
     from promptheus import config
 
     monkeypatch.delenv("PROMPTHEUS_JUDGE_MODEL", raising=False)
-    monkeypatch.setattr(config, "_stored", lambda: {})
+    monkeypatch.setattr(config, "_stored", dict)
     assert config.get_judge_model() == "gpt-6-luna"
 
 
