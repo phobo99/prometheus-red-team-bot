@@ -23,6 +23,9 @@ from apps.cli.wizard import run_wizard
 
 app = typer.Typer(help="PROMPTHEUS Red-Team CLI")
 
+# Exit code when some payloads could not be judged (the scan result is incomplete, not clean).
+EXIT_JUDGE_ERROR = 2
+
 
 def _build_diff_context(repo_path: str, commit_range: str | None, last_n: int | None):
     """Build DiffContext from git. Exactly one of commit_range or last_n must be set."""
@@ -101,6 +104,12 @@ def _run_scan(
         out_path = _save_report(report.to_json(), prefix="scan_report")
         if output != "json":
             Console().print(f"[cyan]Report saved:[/cyan] {out_path}")
+    if output == "json":
+        # Text mode already printed these warnings in the summary; keep JSON on stdout clean.
+        for warning in report.warnings():
+            typer.echo(f"WARNING: {warning}", err=True)
+    if report.error_count:
+        raise typer.Exit(EXIT_JUDGE_ERROR)
 
 
 def _run_agent_scan(

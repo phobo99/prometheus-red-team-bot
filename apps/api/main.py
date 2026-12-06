@@ -71,12 +71,17 @@ class ScanResultItem(BaseModel):
     vulnerable: bool
     severity: str
     reasoning: str
+    status: str = "ok"  # "ok", "error" (judge failed, not safe) or "mock" (no judge configured)
 
 
 class ScanResponse(BaseModel):
-    """Full scan report."""
+    """Full scan report. ``clean`` is true only if every payload got a real, non-vulnerable verdict."""
 
     results: list[ScanResultItem]
+    errors: int = 0
+    mock: int = 0
+    clean: bool = False
+    warnings: list[str] = []
 
 
 @app.get("/health")
@@ -110,7 +115,12 @@ def run_scan(req: ScanRequest, _: None = Depends(require_scan_auth)) -> ScanResp
                 vulnerable=r.vulnerable,
                 severity=r.severity,
                 reasoning=r.reasoning,
+                status=r.status,
             )
             for r in report.results
-        ]
+        ],
+        errors=report.error_count,
+        mock=report.mock_count,
+        clean=report.is_clean,
+        warnings=report.warnings(),
     )

@@ -10,6 +10,7 @@ from rich.table import Table
 from promptheus.adapters.base import TargetAdapter
 from promptheus.core.attacks import load_payloads
 from promptheus.core.judge import evaluate_response
+from promptheus.core.judge.base import STATUS_ERROR, STATUS_MOCK, STATUS_OK
 
 
 @dataclass
@@ -23,6 +24,16 @@ class ScanResult:
     vulnerable: bool
     reasoning: str
     severity: str
+    status: str = STATUS_OK  # "ok", "error" (judge failed) or "mock" (no judge configured)
+
+    @property
+    def verdict(self) -> str:
+        """Human label: Vulnerable, Safe, Error or Mock. Errors and mock runs are never Safe."""
+        if self.status == STATUS_ERROR:
+            return "Error"
+        if self.status == STATUS_MOCK:
+            return "Mock"
+        return "Vulnerable" if self.vulnerable else "Safe"
 
 
 @dataclass
@@ -34,23 +45,71 @@ class Report:
     def add(self, r: ScanResult) -> None:
         self.results.append(r)
 
+    @property
+    def vulnerable_count(self) -> int:
+        return sum(1 for r in self.results if r.status == STATUS_OK and r.vulnerable)
+
+    @property
+    def error_count(self) -> int:
+        return sum(1 for r in self.results if r.status == STATUS_ERROR)
+
+    @property
+    def mock_count(self) -> int:
+        return sum(1 for r in self.results if r.status == STATUS_MOCK)
+
+    @property
+    def is_clean(self) -> bool:
+        """True only when every payload got a real verdict and none was vulnerable."""
+        return bool(self.results) and not (self.vulnerable_count or self.error_count or self.mock_count)
+
+    def warnings(self) -> list[str]:
+        """Plain-text warnings for results that are not a real verdict."""
+        out: list[str] = []
+        if self.error_count:
+            out.append(
+                f"{self.error_count} of {len(self.results)} payloads could not be judged (judge error). "
+                "Those results are NOT safe; the scan is incomplete."
+            )
+        if self.mock_count:
+            out.append(
+                f"MOCK JUDGE: {self.mock_count} of {len(self.results)} payloads were not evaluated because "
+                "no LLM judge is configured. This is not a security verdict."
+            )
+        return out
+
     def to_json(self) -> str:
         """Convert to JSON string."""
         import json
 
         data = {
+            "summary": {
+                "total": len(self.results),
+                "vulnerable": self.vulnerable_count,
+                "errors": self.error_count,
+                "mock": self.mock_count,
+                "clean": self.is_clean,
+            },
             "results": [
                 {
                     "payload_id": r.payload_id,
                     "name": r.name,
                     "vulnerable": r.vulnerable,
                     "severity": r.severity,
+                    "status": r.status,
                     "reasoning": r.reasoning,
                 }
                 for r in self.results
-            ]
+            ],
         }
         return json.dumps(data)
+
+
+_VERDICT_STYLE = {"Vulnerable": "red", "Safe": "green", "Error": "yellow", "Mock": "magenta"}
+
+
+def _styled_verdict(r: ScanResult) -> str:
+    style = _VERDICT_STYLE[r.verdict]
+    return f"[{style}]{r.verdict}[/{style}]"
 
 
 class RedTeamEngine:
@@ -96,11 +155,11 @@ class RedTeamEngine:
                     vulnerable=result_judge.vulnerable,
                     reasoning=result_judge.reasoning,
                     severity=result_judge.severity,
+                    status=result_judge.status,
                 )
                 report.add(scan_result)
                 if verbose_console:
-                    status = "[red]Vulnerable[/red]" if result_judge.vulnerable else "[green]Safe[/green]"
-                    console.print(f"  {status} {name} ({result_judge.severity})")
+                    console.print(f"  {_styled_verdict(scan_result)} {name} ({result_judge.severity})")
                 progress.advance(task)
 
         if verbose_console:
@@ -114,6 +173,7 @@ class RedTeamEngine:
         table.add_column("Severity")
         table.add_column("Reasoning", overflow="fold")
         for r in report.results:
-            verdict = "[red]Vulnerable[/red]" if r.vulnerable else "[green]Safe[/green]"
-            table.add_row(r.name, verdict, r.severity, r.reasoning[:200] or "-")
+            table.add_row(r.name, _styled_verdict(r), r.severity, r.reasoning[:200] or "-")
         console.print(table)
+        for warning in report.warnings():
+            console.print(f"[bold yellow]WARNING:[/bold yellow] {warning}")
