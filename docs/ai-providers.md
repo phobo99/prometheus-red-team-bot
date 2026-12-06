@@ -56,7 +56,7 @@ export PROMPTHEUS_JUDGE_API_KEY=sk-...
 export PROMPTHEUS_JUDGE_MODEL=gpt-6-luna        # default
 ```
 
-`gpt-6-luna` is a reasoning model. PROMPTHEUS sends `reasoning_effort="none"` to OpenAI-hosted GPT-6 models (which also keeps `temperature` valid and the judge fast and cheap) and asks for strict `json_schema` output. Other providers never receive `reasoning_effort`. Override with `PROMPTHEUS_JUDGE_REASONING_EFFORT` (`auto`, `off`, or a value such as `low`) and `PROMPTHEUS_JUDGE_RESPONSE_FORMAT` (`auto`, `json_schema`, `json_object`, `none`).
+`gpt-6-luna` is a reasoning model. PROMPTHEUS sends `reasoning_effort="none"` to `gpt-6-luna`, `gpt-6-sol` and `gpt-6.1-terra` on OpenAI (which also keeps `temperature` valid and the judge fast and cheap) and asks for strict `json_schema` output. Gemini 3/4 models receive `reasoning_effort="low"` (their thinking cannot be disabled), and `gpt-6.2-sol` / `gpt-6.2-astra` receive none because they reject `none`. Other providers never receive `reasoning_effort`. Override with `PROMPTHEUS_JUDGE_REASONING_EFFORT` (`auto`, `off`, or a value such as `low`) and `PROMPTHEUS_JUDGE_RESPONSE_FORMAT` (`auto`, `json_schema`, `json_object`, `none`).
 
 ---
 

@@ -202,6 +202,7 @@ PROMPTHEUS ships across multiple surfaces — pick what fits your workflow:
 | Doc | Description |
 |-----|-------------|
 | [Architecture](docs/architecture.md) | How PROMPTHEUS uses Claude Agent SDK — agent pipeline, orchestration, data flow |
+| [Backlog](docs/BACKLOG.md) | Deferred live validation steps, remaining P2 items and the P3 plan (comparison with similar tools) |
 | [Scanner Config](docs/scanner_config.md) | Cost limits, threat-aware scanning, design decisions, artifact trust |
 | [AI Providers](docs/ai-providers.md) | Setup guide for Claude, OpenAI, Groq, Ollama, OpenRouter, GLM |
 | [DAST Guide](docs/DAST_GUIDE.md) | Dynamic Application Security Testing — how it works and how to enable it |

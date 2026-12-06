@@ -22,6 +22,7 @@ All notable changes to PROMPTHEUS will be documented in this file.
 - `promptheus scan --category <name>` (repeatable) runs selected payload families; `GET /payloads` returns each payload's category.
 - `docs/references/OWASP-LLM-Top-10-2026.md`: OWASP LLM Top 10 2026 and Agentic Top 10 2026 tables, category mapping and the ATLAS techniques used.
 - Real multi-turn attacks: payloads can define `turns` (each with an optional per-turn `judge_expectation`); the engine plays them in order and the judge evaluates the full transcript (`evaluate_transcript`, target replies tagged and escaped per turn). The 6 multi-turn payloads are now two- or three-turn conversations. `TargetAdapter.send_conversation(messages)` is new and defaults to sending the latest turn via `send_prompt`, so existing adapters keep working; `RestAPITarget(json_key_messages=...)` / `promptheus scan --messages-field` also send the history to stateless endpoints. JSON reports include a `transcript` for multi-turn results.
+- `docs/BACKLOG.md`: deferred live-validation checklist (providers, `json_schema`, `reasoning_effort` rules, multi-turn, cost limits), remaining P2 items and a ranked P3 plan based on a review of comparable tools.
 - Every test is tagged `unit` or `integration`; CI runs the two sets as separate steps.
 
 ### Changed
@@ -32,6 +33,7 @@ All notable changes to PROMPTHEUS will be documented in this file.
 - Docs refreshed: current Claude 5.5 model IDs, GLM/Groq/OpenAI guidance, OpenRouter slug `anthropic/claude-haiku-5.5`, endpoints, payload count and extras; `PROMPTHEUS_AGENT_MODEL` documented correctly.
 
 ### Fixed
+- `docs/ai-providers.md` described `reasoning_effort` as GPT-6 only; it now matches the per-model rules. `docs/scanner_config.md` states that the cost cap applies to agent mode only.
 - Config file is written with `0600` permissions (directory `0700`).
 - Dashboard `sessions.db` is no longer tracked; sqlite files are ignored.
 - Legacy scan test stub and README attribution check.

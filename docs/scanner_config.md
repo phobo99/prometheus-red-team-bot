@@ -4,7 +4,7 @@ This document summarizes scanner-related configuration, CLI flags, and features 
 
 ## Cost and size limits
 
-- **`PROMPTHEUS_MAX_SCAN_COST_USD`** — Optional max scan cost in USD. After the run, if exceeded, a warning is logged (scan is not aborted).
+- **`PROMPTHEUS_MAX_SCAN_COST_USD`** — Optional max scan cost in USD for **agent mode only** (not the legacy URL scan, which is limited with `--max-payloads` and `--category`). After the run, if exceeded, a warning is logged (scan is not aborted).
 - **`PROMPTHEUS_MAX_SCAN_FILES`** — Optional max repository file count. If the repo has more code files than this, the scan fails unless **`--confirm-large-scan`** is passed (or the limit is increased).
 - **`PROMPTHEUS_MAX_REPO_MB`** — Optional max repository code size in MB. Same behavior as above when exceeded.
 - **`--estimate-cost`** — CLI flag. Prints a cost estimate (phases, turns, file count) and exits without running the scan.
