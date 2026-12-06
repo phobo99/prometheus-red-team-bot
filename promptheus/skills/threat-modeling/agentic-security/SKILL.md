@@ -84,7 +84,7 @@ Before generating threats, scan the codebase for agentic patterns using these se
 
 **If ANY of these patterns are found, proceed with agentic threat modeling using ASI01-ASI10 categories.**
 
-## OWASP Agentic Security Initiative (ASI) Threat Categories
+## OWASP Top 10 for Agentic Applications for 2026 (ASI01-ASI10) Threat Categories
 
 ### ASI01: Agent Goal Hijack
 

@@ -102,7 +102,7 @@ Each payload includes a `judge_expectation` rubric — the LLM Judge classifies 
 | Agent | Output |
 |-------|--------|
 | Architecture Assessment | `SECURITY.md` |
-| Threat Modeling (OWASP ASI 2026) | `THREAT_MODEL.json` |
+| Threat Modeling (OWASP Top 10 for Agentic Applications for 2026, ASI01-ASI10) | `THREAT_MODEL.json` |
 | Code Review | `VULNERABILITIES.json` |
 | Report Generator | `scan_results.json` |
 | DAST Validation *(optional)* | `DAST_VALIDATION.json` |

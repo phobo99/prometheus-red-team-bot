@@ -1,7 +1,7 @@
 """Deterministic agentic application detection.
 
 This module is intentionally lightweight and conservative: it is used to decide
-whether we should REQUIRE OWASP ASI threats in THREAT_MODEL.json.
+whether we should REQUIRE OWASP Top 10 for Agentic Applications (ASI01-ASI10) threats in THREAT_MODEL.json.
 """
 
 from __future__ import annotations

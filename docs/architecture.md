@@ -158,7 +158,7 @@ User Input → Views → Models → Database
 **Skill-Augmented Analysis:**
 The threat modeling agent can load technology-specific skills to identify specialized threats:
 
-- **Agentic Security Skill**: When LLM/agent patterns are detected (Anthropic, OpenAI, LangChain, AutoGen, etc.), generates additional threats using OWASP ASI01-ASI10 categories with IDs like `THREAT-ASI01-001`
+- **Agentic Security Skill**: When LLM/agent patterns are detected (Anthropic, OpenAI, LangChain, AutoGen, etc.), generates additional threats using the OWASP Top 10 for Agentic Applications for 2026 categories (ASI01-ASI10) with IDs like `THREAT-ASI01-001`
 - Skills are auto-discovered from `.claude/skills/threat-modeling/`
 - Skill activation is logged: `🎯 Loading skill: agentic-security-threat-modeling`
 
@@ -440,7 +440,7 @@ PR review creates these files in `.promptheus/`:
 - Existing security controls
 
 ### THREAT_MODEL.json
-Array of identified threats using STRIDE (and optionally OWASP ASI for agentic systems):
+Array of identified threats using STRIDE (and optionally the OWASP Top 10 for Agentic Applications for 2026, ASI01-ASI10, for agentic systems):
 ```json
 [
   {
@@ -463,7 +463,7 @@ Array of identified threats using STRIDE (and optionally OWASP ASI for agentic s
 ]
 ```
 
-**Note**: For agentic applications, additional threats with IDs like `THREAT-ASI01-001` are generated using OWASP ASI categories (ASI01-ASI10).
+**Note**: For agentic applications, additional threats with IDs like `THREAT-ASI01-001` are generated using the OWASP Top 10 for Agentic Applications for 2026 categories (ASI01-ASI10). Legacy payloads are also mapped to the OWASP GenAI LLM Top 10 2026 (LLM01-LLM10); see [references/OWASP-LLM-Top-10-2026.md](references/OWASP-LLM-Top-10-2026.md).
 
 ### VULNERABILITIES.json
 Array of confirmed vulnerabilities with evidence:
