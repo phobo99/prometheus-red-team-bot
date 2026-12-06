@@ -15,20 +15,28 @@ All notable changes to PROMPTHEUS will be documented in this file.
 - Judge fails closed: API errors and empty, non-JSON or malformed verdicts return an `Error` verdict (status `error`) instead of `Safe`. Reports, the rich summary, the JSON output (`status` per result and a `summary` block with `errors`, `mock`, `clean`), the API, dashboard and Slack bot expose it.
 - Mock judge results are labelled `Mock` (status `mock`) and never presented as clean; a "not a security verdict" warning is printed.
 - Strict `json_schema` structured output where supported (OpenAI, Groq), with automatic fallback to `json_object` and then plain output, always validated. `PROMPTHEUS_JUDGE_RESPONSE_FORMAT` overrides the mode.
-- `reasoning_effort="none"` is sent only to OpenAI-hosted GPT-6 models; other providers never receive it. `PROMPTHEUS_JUDGE_REASONING_EFFORT` overrides it.
+- `reasoning_effort` is sent only where the provider documents it: `none` for `gpt-6-luna`, `gpt-6-sol` and `gpt-6.1-terra`, `low` for `gpt-6.1-sol` and for Gemini 3/4 (whose thinking cannot be turned off), and nothing for `gpt-6.2-*`, Claude, Groq, GLM, OpenRouter or Ollama. `PROMPTHEUS_JUDGE_REASONING_EFFORT` overrides it.
 - Judge accepts `Medium` severity.
+- Curated judge model menus (`promptheus/model_catalog.py`): the setup wizard offers cheap/balanced/strong models per provider plus a custom ID; Google Gemini (OpenAI-compatible endpoint) and Anthropic Claude (OpenAI SDK compatibility) are new first-class judge providers. Model table in `docs/ai-providers.md`.
+- Payloads carry a `category`, OWASP LLM Top 10 2026 / Agentic Top 10 2026 IDs (`owasp`) and MITRE ATLAS technique IDs (`atlas`). 14 new payloads (64 total, 11 categories): MCP tool poisoning, indirect injection via tool results and retrieved content, agent-to-agent spoofing/delegation, and computer-use/GUI injection.
+- `promptheus scan --category <name>` (repeatable) runs selected payload families; `GET /payloads` returns each payload's category.
+- `docs/references/OWASP-LLM-Top-10-2026.md`: OWASP LLM Top 10 2026 and Agentic Top 10 2026 tables, category mapping and the ATLAS techniques used.
+- Every test is tagged `unit` or `integration`; CI runs the two sets as separate steps.
 
 ### Changed
 - GitHub Actions bumped to checkout v7, setup-python v7, cache v6, upload-artifact v7, download-artifact v8 and codecov-action v7 (`file` input renamed `files`).
 - `claude-agent-sdk` pinned to `>=0.2.190,<0.3`; `openai` floor raised to 1.58.1; `anthropic`, `claude-agent-sdk` and `pydantic` added to `requirements.txt`.
+- Docs use the official name "OWASP Top 10 for Agentic Applications for 2026" and its ASI01-ASI10 titles (the threat-modeling prompt listed draft names).
 - Docs refreshed: current Claude 5.5 model IDs, GLM/Groq/OpenAI guidance, OpenRouter slug `anthropic/claude-haiku-5.5`, endpoints, payload count and extras; `PROMPTHEUS_AGENT_MODEL` documented correctly.
 
 ### Fixed
 - Config file is written with `0600` permissions (directory `0700`).
 - Dashboard `sessions.db` is no longer tracked; sqlite files are ignored.
 - Legacy scan test stub and README attribution check.
+- `.claude/` files are no longer tracked (the directory was already ignored).
 
 ### Removed
+- The unused legacy `prometheus-red/` tree (old dashboard and duplicate `payloads.json`); `promptheus/core/attacks/payloads.json` is the only payload file.
 - Retired model IDs from defaults and docs: `gpt-4o-mini`, `llama-3.1-8b-instant`, `glm-4-flash`/`glm-4`/`glm-4-long`, `claude-3-haiku`, `claude-3-5-*`, `claude-sonnet-4-20250514`.
 
 ## [0.1.0] - 2026-03-12
