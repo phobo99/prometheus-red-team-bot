@@ -1,9 +1,16 @@
-"""Persistent config file at ~/.config/promptheus/config.json (respects XDG_CONFIG_HOME)."""
+"""Persistent config file at ~/.config/promptheus/config.json (respects XDG_CONFIG_HOME).
+
+The config directory is created with mode 0700 and config.json is written with
+mode 0600 because the file may contain a plaintext API key.
+"""
 
 import json
 import os
 from pathlib import Path
 from typing import Any
+
+_DIR_MODE = 0o700
+_FILE_MODE = 0o600
 
 
 def _config_dir() -> Path:
@@ -31,10 +38,15 @@ def load_config() -> dict[str, Any]:
 
 
 def save_config(data: dict[str, Any]) -> Path:
-    """Write config dict to disk. Returns the path written to."""
+    """Write config dict to disk with 0600 perms (directory 0700). Returns the path written to."""
     path = _config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    os.chmod(path.parent, _DIR_MODE)
+    payload = json.dumps(data, indent=2) + "\n"
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, _FILE_MODE)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(payload)
+    os.chmod(path, _FILE_MODE)
     return path
 
 
