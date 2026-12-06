@@ -23,8 +23,9 @@ class TestCLIScanLegacyMode:
     def test_legacy_mode_with_url(self, monkeypatch):
         calls = {}
 
-        def fake_run_scan(target_url):
+        def fake_run_scan(target_url, **kwargs):
             calls["url"] = target_url
+            calls["kwargs"] = kwargs
 
         monkeypatch.setattr("apps.cli.main.config_exists", lambda: True)
         monkeypatch.setattr("apps.cli.main._run_scan", fake_run_scan)
