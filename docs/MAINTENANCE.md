@@ -214,16 +214,16 @@ pip install ruff black mypy
 # Add to pyproject.toml
 [tool.ruff]
 line-length = 100
-target-version = "py310"
+target-version = "py311"
 select = ["E", "F", "I", "N", "W"]
 ignore = ["E501"]  # Line too long
 
 [tool.black]
 line-length = 100
-target-version = ["py310"]
+target-version = ["py311"]
 
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.11"
 warn_return_any = true
 warn_unused_configs = true
 ```

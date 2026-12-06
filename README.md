@@ -8,7 +8,7 @@
 
 [![PyPI version](https://img.shields.io/pypi/v/promptheus-ai.svg)](https://pypi.org/project/promptheus-ai/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![CI](https://github.com/dungsnowaxe/prometheus-red-team-bot/actions/workflows/release.yml/badge.svg)](https://github.com/dungsnowaxe/prometheus-red-team-bot/actions)
 
 </div>
@@ -23,7 +23,7 @@ AI agents are being given more power every day — calling tools, reading files,
 
 ## Install
 
-### Option A — pip (requires Python 3.10+)
+### Option A — pip (requires Python 3.11+)
 
 ```bash
 pip install promptheus-ai
