@@ -46,3 +46,6 @@ htmlcov/
 
 # Backup files
 *.bak
+
+# Local SQLite / scan session databases
+*.db
