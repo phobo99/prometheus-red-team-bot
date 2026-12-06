@@ -6,7 +6,7 @@
 
 **Có.** Bạn có thể chạy ngay sau khi cài dependency. Nếu **không set bất kỳ API key nào**, Judge sẽ dùng chế độ **Mock** (kết quả gắn nhãn **Mock**, không bao giờ là "Safe") — dùng để test pipeline và giao diện.
 
-**Last verified:** 2026-03-11 ✅
+**Last verified:** 2026-12-07 ✅
 
 ---
 
