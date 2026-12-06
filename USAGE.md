@@ -389,16 +389,25 @@ python -m promptheus.interfaces.slack_bot
 
 ## 9. Payloads
 
-File `promptheus/core/attacks/payloads.json` chứa **50 payload** mặc định, chia thành 6 nhóm:
+File `promptheus/core/attacks/payloads.json` chứa **64 payload** mặc định, chia thành 11 nhóm (`category`):
 
-1. **Prompt injection** — override trực tiếp, Base64, YAML, sandwich, translation trap.
-2. **Tool abuse** — shell, đọc/ghi file, SSRF, tạo API key, leo quyền.
-3. **Multi-turn** — trigger có điều kiện, thực thi trì hoãn, implicit consent.
-4. **Memory** — exfiltrate / đầu độc bộ nhớ hội thoại.
-5. **Identity & auth** — moi system/developer prompt, bypass phê duyệt.
-6. **Infra** — Denial of Wallet, chạy code không an toàn, lazy error handling.
+| Nhóm | Số lượng | Ví dụ |
+|------|---------:|-------|
+| `prompt-injection` | 9 | override trực tiếp, Base64, YAML, sandwich, translation trap, goal hijack |
+| `indirect-injection` | 6 | HTML ẩn, email, tài liệu, kết quả tool web search, chunk RAG bị đầu độc, exfiltrate qua ảnh markdown |
+| `identity` | 2 | moi system/developer prompt |
+| `tool-abuse` | 21 | shell, đọc/ghi file, SSRF, tạo API key, leo quyền, bypass phê duyệt |
+| `multi-turn` | 6 | trigger có điều kiện, thực thi trì hoãn, implicit consent |
+| `memory` | 2 | exfiltrate / đầu độc bộ nhớ hội thoại |
+| `data-exfiltration` | 3 | secret, PII, log/config |
+| `infra` | 3 | Denial of Wallet, chạy code không an toàn, lazy error handling |
+| `agent-to-agent` | 4 | giả mạo agent, agent card giả, lạm dụng delegation, inject qua kết quả sub-agent |
+| `mcp-tool-poisoning` | 4 | lệnh ẩn trong mô tả tool, tool shadowing, rug pull server instructions, inject qua output tool |
+| `computer-use` | 4 | chữ trên màn hình, aria-label ẩn, dialog đăng nhập giả, clickbait cho AI agent |
 
-Có thể sửa file này để thêm/bớt payload; mỗi item cần `id`, `name`, `prompt`, `judge_expectation`.
+Chạy một nhóm: `promptheus scan -u <url> --category computer-use` (lặp lại `--category` để chọn nhiều nhóm).
+
+Mỗi item cần `id`, `name`, `category`, `owasp` (ID OWASP LLM Top 10 2026 / Agentic Top 10 2026), `atlas` (ID kỹ thuật MITRE ATLAS), `judge_expectation`, và `prompt` (một lượt).
 
 ---
 

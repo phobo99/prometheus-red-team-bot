@@ -14,6 +14,7 @@ from promptheus.adapters.rest import RestAPITarget
 from promptheus.config import get_resolved_config_display, reload_config
 from promptheus.config_store import config_exists
 from promptheus.core.attacks import load_payloads
+from promptheus.core.attacks.loader import CATEGORIES, filter_payloads
 from promptheus.core.engine import RedTeamEngine
 from promptheus.diff import (
     get_diff_from_commit_list,
@@ -75,7 +76,11 @@ def _save_report(content: str, *, prefix: str) -> Path:
     return out_path
 
 
-def _load_payloads(payloads_file: Path | None, max_payloads: int | None) -> list[dict]:
+def _load_payloads(
+    payloads_file: Path | None,
+    max_payloads: int | None,
+    categories: list[str] | None = None,
+) -> list[dict]:
     if payloads_file is not None:
         if not payloads_file.is_file():
             raise typer.BadParameter(f"Payloads file not found: {payloads_file}")
@@ -83,6 +88,10 @@ def _load_payloads(payloads_file: Path | None, max_payloads: int | None) -> list
             payloads = json.load(f)
     else:
         payloads = load_payloads()
+    try:
+        payloads = filter_payloads(payloads, categories)
+    except ValueError as e:
+        raise typer.BadParameter(str(e)) from e
     if max_payloads is not None:
         payloads = payloads[:max_payloads]
     return payloads
@@ -96,9 +105,10 @@ def _run_scan(
     max_payloads: int | None = None,
     save_report: bool = False,
     payload_field: str = "prompt",
+    categories: list[str] | None = None,
 ) -> None:
     _ensure_configured()
-    payloads = _load_payloads(payloads_file, max_payloads)
+    payloads = _load_payloads(payloads_file, max_payloads, categories)
     adapter = RestAPITarget(target_url, json_key_prompt=payload_field)
     engine = RedTeamEngine(adapter)
     report = engine.run_scan(payloads=payloads, verbose_console=(output != "json"))
@@ -213,6 +223,12 @@ def scan_cmd(
     max_payloads: int = typer.Option(None, "--max-payloads", min=1, help="Limit number of payloads to run (legacy mode)"),
     save_report: bool = typer.Option(False, "--save-report", help="Save scan report to data/reports/ (legacy mode)"),
     payload_field: str = typer.Option("prompt", "--payload-field", help="JSON field name for the prompt (legacy mode, e.g. 'message', 'prompt', 'input')"),
+    category: list[str] = typer.Option(
+        None,
+        "--category",
+        "-c",
+        help=f"Only run payloads in this category (repeatable, legacy mode). One of: {', '.join(CATEGORIES)}",
+    ),
 ):
     """Run a PROMPTHEUS scan in legacy or agent mode."""
     if mode == "agent":
@@ -239,6 +255,7 @@ def scan_cmd(
         max_payloads=max_payloads,
         save_report=save_report,
         payload_field=payload_field,
+        categories=category or None,
     )
 
 

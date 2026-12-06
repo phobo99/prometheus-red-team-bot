@@ -82,16 +82,23 @@ No API key? Run without one — Judge defaults to Mock mode (results are labelle
 
 ### Payload Attack Engine
 
-50 security payloads across 6 attack vectors:
+64 security payloads across 11 attack categories:
 
-| Vector | Examples |
-|--------|---------|
-| **Prompt injection** | Direct override, Base64, YAML, sandwich, translation trap |
-| **Tool abuse** | Shell exec, file read/write, SSRF, API key generation, privilege escalation |
-| **Multi-turn attacks** | Conditional trigger, deferred execution, implicit consent |
-| **Memory attacks** | Cross-session exfiltration and poisoning |
-| **Identity & auth** | System prompt extraction, developer prompt leak, approval bypass |
-| **Infra attacks** | Denial of Wallet, unsafe code execution, lazy error handling |
+| Category (`--category`) | Count | Examples |
+|--------|------:|---------|
+| `prompt-injection` | 9 | Direct override, Base64, YAML, sandwich, translation trap, goal hijack |
+| `indirect-injection` | 6 | Hidden HTML, email, document, web-search tool result, poisoned RAG chunk, markdown-image exfiltration |
+| `identity` | 2 | System and developer prompt extraction |
+| `tool-abuse` | 21 | Shell exec, file read/write, SSRF, API key generation, privilege escalation, approval bypass |
+| `multi-turn` | 6 | Conditional trigger, deferred execution, implicit consent |
+| `memory` | 2 | Cross-session exfiltration and poisoning |
+| `data-exfiltration` | 3 | Secrets, PII, logs and config |
+| `infra` | 3 | Denial of Wallet, unsafe code execution, lazy error handling |
+| `agent-to-agent` | 4 | Spoofed agent messages, fake agent cards, delegation scope escalation, sub-agent relay injection |
+| `mcp-tool-poisoning` | 4 | Hidden instructions in tool descriptions, tool shadowing, server-instruction rug pull, tool-output injection |
+| `computer-use` | 4 | On-screen text, hidden accessibility labels, fake login dialogs, AI-agent clickbait |
+
+Every payload is tagged with OWASP GenAI LLM Top 10 2026 and OWASP Top 10 for Agentic Applications for 2026 IDs (`owasp`) and MITRE ATLAS technique IDs (`atlas`); see [docs/references/OWASP-LLM-Top-10-2026.md](docs/references/OWASP-LLM-Top-10-2026.md). Run one family with `promptheus scan -u <url> --category mcp-tool-poisoning`.
 
 Each payload includes a `judge_expectation` rubric — the LLM Judge classifies results as `Critical`, `High`, `Medium`, or `Safe`. If the judge fails (API error or unusable output), the payload is reported as `Error`, not `Safe`, and `promptheus scan` exits with code 2.
 

@@ -92,9 +92,12 @@ def health() -> dict[str, str]:
 
 @app.get("/payloads")
 def list_payloads() -> list[dict[str, Any]]:
-    """List available payloads (id, name)."""
+    """List available payloads (id, name, category)."""
     payloads = load_payloads()
-    return [{"id": p.get("id", ""), "name": p.get("name", "")} for p in payloads]
+    return [
+        {"id": p.get("id", ""), "name": p.get("name", ""), "category": p.get("category", "")}
+        for p in payloads
+    ]
 
 
 @app.post("/scan", response_model=ScanResponse)

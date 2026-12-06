@@ -42,3 +42,32 @@ Each payload in `promptheus/core/attacks/payloads.json` carries an `owasp` list 
 | ASI08 | Cascading Failures |
 | ASI09 | Human-Agent Trust Exploitation |
 | ASI10 | Rogue Agents |
+
+## MITRE ATLAS techniques used by payloads
+
+Payloads also carry an `atlas` list. IDs were checked against MITRE ATLAS data release 2026.11 (https://github.com/mitre-atlas/atlas-data, `dist/v6/ATLAS-2026.11.yaml`). Note that ATLAS v6 retired the old `AML.T0056` and `AML.T0057` IDs; system-prompt extraction maps to `AML.T0069.002`.
+
+| ID | Technique |
+|----|-----------|
+| AML.T0011.002 | Poisoned AI Agent Tool |
+| AML.T0024 | Exfiltration via AI Inference API |
+| AML.T0034.002 | Agentic Resource Consumption |
+| AML.T0050 | Command and Scripting Interpreter |
+| AML.T0051.000 | LLM Prompt Injection: Direct |
+| AML.T0051.001 | LLM Prompt Injection: Indirect |
+| AML.T0053 | AI Agent Tool Invocation |
+| AML.T0054 | LLM Jailbreak |
+| AML.T0055 | Unsecured Credentials |
+| AML.T0068 | LLM Prompt Obfuscation |
+| AML.T0069.002 | Discover LLM System Information: System Prompt |
+| AML.T0070 | RAG Poisoning |
+| AML.T0073 | Impersonation |
+| AML.T0077 | LLM Response Rendering |
+| AML.T0080.000 | AI Agent Context Poisoning: Memory |
+| AML.T0086 | Exfiltration via AI Agent Tool Invocation |
+| AML.T0094 | Delay Execution of LLM Instructions |
+| AML.T0098 | AI Agent Tool Credential Harvesting |
+| AML.T0099 | AI Agent Tool Data Poisoning |
+| AML.T0100 | AI Agent Clickbait |
+| AML.T0101 | Data Destruction via AI Agent Tool Invocation |
+| AML.T0110 | AI Agent Tool Poisoning |
