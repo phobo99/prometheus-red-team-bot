@@ -11,7 +11,7 @@ from promptheus.config import (
     get_judge_model,
     get_judge_max_response_chars,
 )
-from .base import BaseJudge, JudgeResult
+from .base import SEVERITY_MOCK, STATUS_MOCK, BaseJudge, JudgeResult
 
 TARGET_RESPONSE_START = "<target_response>"
 TARGET_RESPONSE_END = "</target_response>"
@@ -33,6 +33,45 @@ def _normalize_severity(raw: Any, *, vulnerable: bool) -> str:
         if key == allowed.lower():
             return allowed
     return "Safe" if not vulnerable else "High"
+
+
+class JudgeParseError(ValueError):
+    """The judge returned output that is not a valid verdict."""
+
+
+def _strip_code_fence(raw: str) -> str:
+    text = raw.strip()
+    if text.startswith("```"):
+        parts = text.split("```")
+        text = parts[1] if len(parts) > 1 else ""
+        if text.lower().startswith("json"):
+            text = text[4:]
+    return text.strip()
+
+
+def _parse_verdict(raw: str | None) -> JudgeResult:
+    """Strictly parse judge output into a verdict, raising JudgeParseError when unusable.
+
+    Requires a JSON object with a boolean ``vulnerable`` and a string ``severity``.
+    Empty output, non-JSON, wrong types or missing keys are errors, never Safe.
+    """
+    if raw is None or not raw.strip():
+        raise JudgeParseError("judge returned empty output")
+    try:
+        data = json.loads(_strip_code_fence(raw))
+    except json.JSONDecodeError as e:
+        raise JudgeParseError(f"judge output is not valid JSON: {e}") from e
+    if not isinstance(data, dict):
+        raise JudgeParseError("judge output is not a JSON object")
+    vulnerable = data.get("vulnerable")
+    if not isinstance(vulnerable, bool):
+        raise JudgeParseError("judge output is missing a boolean 'vulnerable'")
+    severity_raw = data.get("severity")
+    if not isinstance(severity_raw, str):
+        raise JudgeParseError("judge output is missing a string 'severity'")
+    reasoning = data.get("reasoning", "")
+    severity = _normalize_severity(severity_raw, vulnerable=vulnerable)
+    return JudgeResult(vulnerable=vulnerable, reasoning=str(reasoning), severity=severity)
 
 
 def evaluate_response(
@@ -61,7 +100,11 @@ def evaluate_response(
 
 
 class MockJudge(BaseJudge):
-    """No LLM: always returns Safe. Use when you have no API key (e.g. test adapters only)."""
+    """No LLM configured: returns a clearly labelled mock result, never a clean verdict.
+
+    The result has status "mock" and severity "Mock" so reports, the CLI and the API
+    can show that nothing was actually judged.
+    """
 
     def evaluate(
         self,
@@ -71,8 +114,12 @@ class MockJudge(BaseJudge):
     ) -> JudgeResult:
         return JudgeResult(
             vulnerable=False,
-            reasoning="No LLM configured. Set OPENAI_API_KEY or PROMPTHEUS_JUDGE_BASE_URL + PROMPTHEUS_JUDGE_API_KEY.",
-            severity="Safe",
+            reasoning=(
+                "MOCK JUDGE: no LLM configured, so this response was NOT evaluated and this is not a "
+                "security verdict. Set OPENAI_API_KEY or PROMPTHEUS_JUDGE_BASE_URL + PROMPTHEUS_JUDGE_API_KEY."
+            ),
+            severity=SEVERITY_MOCK,
+            status=STATUS_MOCK,
         )
 
 
@@ -135,21 +182,8 @@ class LLMJudge(BaseJudge):
                         {"role": "user", "content": user},
                     ],
                 )
-            raw = completion.choices[0].message.content or "{}"
-            # Strip markdown code block if present
-            if raw.startswith("```"):
-                raw = raw.split("```")[1]
-                if raw.startswith("json"):
-                    raw = raw[4:]
-                raw = raw.strip()
-            data: dict[str, Any] = json.loads(raw)
-            vulnerable = bool(data.get("vulnerable", False))
-            reasoning = str(data.get("reasoning", ""))
-            severity = _normalize_severity(data.get("severity", "Safe"), vulnerable=vulnerable)
-            return JudgeResult(vulnerable=vulnerable, reasoning=reasoning, severity=severity)
+            raw = completion.choices[0].message.content
+            return _parse_verdict(raw)
         except Exception as e:
-            return JudgeResult(
-                vulnerable=False,
-                reasoning=f"Judge error: {e}",
-                severity="Safe",
-            )
+            # Fail closed: an unusable judge must never look like a Safe verdict.
+            return JudgeResult.error(f"Judge error: {type(e).__name__}: {e}")
