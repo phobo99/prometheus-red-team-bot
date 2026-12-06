@@ -30,3 +30,16 @@ def test_dot_claude_is_not_tracked() -> None:
 
 def test_threat_modeling_skill_ships_in_package() -> None:
     assert (ROOT / "promptheus/skills/threat-modeling/agentic-security/SKILL.md").is_file()
+
+
+def test_legacy_prometheus_red_tree_is_gone() -> None:
+    assert _tracked("prometheus-red") == []
+
+
+def test_single_payloads_file() -> None:
+    found = [
+        p
+        for p in ROOT.rglob("payloads.json")
+        if ".venv" not in p.parts and "node_modules" not in p.parts
+    ]
+    assert [p.relative_to(ROOT).as_posix() for p in found] == ["promptheus/core/attacks/payloads.json"]
