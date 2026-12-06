@@ -605,7 +605,7 @@ PROMPTHEUS_AGENTS = {
             "explanation": "..."
         }""",
         tools=["Read", "Write", "Edit"],
-        model="claude-3-5-haiku-20241022"
+        model="claude-haiku-5-5"
     )
 }
 ```

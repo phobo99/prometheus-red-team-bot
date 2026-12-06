@@ -174,7 +174,7 @@ def mock_claude_response() -> dict:
                 "text": "Analysis complete. Found 3 vulnerabilities."
             }
         ],
-        "model": "claude-3-5-sonnet-20241022",
+        "model": "claude-sonnet-5-5",
         "stop_reason": "end_turn",
         "usage": {
             "input_tokens": 1000,

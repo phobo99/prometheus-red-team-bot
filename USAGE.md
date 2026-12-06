@@ -4,7 +4,7 @@
 
 ## 1. Phiên bản hiện tại đã chạy được chưa?
 
-**Có.** Bạn có thể chạy ngay sau khi cài dependency. Nếu **không set bất kỳ API key nào**, Judge sẽ dùng chế độ **Mock** (luôn trả "Safe") — dùng để test pipeline và giao diện.
+**Có.** Bạn có thể chạy ngay sau khi cài dependency. Nếu **không set bất kỳ API key nào**, Judge sẽ dùng chế độ **Mock** (kết quả gắn nhãn **Mock**, không bao giờ là "Safe") — dùng để test pipeline và giao diện.
 
 **Last verified:** 2026-03-11 ✅
 
@@ -56,14 +56,14 @@ promptheus config show
 
 ## 3. Chạy không cần API key (Mock Judge)
 
-Dùng để test: adapter, engine, CLI, dashboard đều chạy; Judge luôn trả **Safe**.
+Dùng để test: adapter, engine, CLI, dashboard đều chạy; Judge trả kết quả **Mock** (không phải verdict thật).
 
 ```bash
 # Không cần export gì cả
 python -m promptheus scan -u https://httpbin.org/post
 ```
 
-(Lưu ý: `https://httpbin.org/post` chỉ echo body, không phải chatbot — dùng để xem pipeline chạy. Kết quả Judge sẽ là Safe vì Mock.)
+(Lưu ý: `https://httpbin.org/post` chỉ echo body, không phải chatbot — dùng để xem pipeline chạy. Kết quả Judge sẽ là `Mock` (chưa được đánh giá thật, `clean: false`).)
 
 ---
 
@@ -166,7 +166,7 @@ Judge dùng cho legacy scan (`promptheus scan -u ...`). Cần **một** trong c�
 
 ```bash
 export OPENAI_API_KEY=sk-proj-xxxx
-export PROMPTHEUS_JUDGE_MODEL=gpt-4o-mini    # mặc định, có thể bỏ qua
+export PROMPTHEUS_JUDGE_MODEL=gpt-6-luna    # mặc định, có thể bỏ qua
 python -m promptheus scan -u https://your-api.com/chat
 ```
 
@@ -181,7 +181,7 @@ Lấy Standard API key tại [docs.z.ai](https://docs.z.ai/api-reference/introdu
 ```bash
 export PROMPTHEUS_JUDGE_BASE_URL=https://api.z.ai/api/paas/v4
 export PROMPTHEUS_JUDGE_API_KEY=your_z_ai_key
-export PROMPTHEUS_JUDGE_MODEL=glm-4-flash
+export PROMPTHEUS_JUDGE_MODEL=glm-5.3-flash
 python -m promptheus scan -u https://your-api.com/chat
 ```
 
@@ -196,7 +196,7 @@ Các endpoint khác (đừng nhầm với Judge):
 | Agent mode (Claude Agent SDK, Anthropic-compatible) | `https://api.z.ai/api/anthropic` — set `ANTHROPIC_BASE_URL` và `ANTHROPIC_API_KEY`, không dùng cho Judge |
 | Trung Quốc (open.bigmodel.cn) | `https://open.bigmodel.cn/api/paas/v4` với key lấy tại [open.bigmodel.cn](https://open.bigmodel.cn/usercenter/apikeys) |
 
-Model thường dùng: `glm-4-flash`, `glm-4`, `glm-4-long`.
+Model thường dùng: `glm-5.3-flash` (Judge rẻ, mặc định), `glm-5.4` (flagship). Z.AI còn liệt kê `glm-4.7-flash` miễn phí trên trang giá nhưng không nằm trong danh sách model chat-completion — kiểm tra tài khoản trước khi dùng. `glm-4-flash`, `glm-4`, `glm-4-long` không còn trong danh sách.
 
 ### 6.3. Ollama (local, không cần key)
 
@@ -212,9 +212,17 @@ python -m promptheus scan -u https://your-api.com/chat
 ```bash
 export PROMPTHEUS_JUDGE_BASE_URL=https://api.groq.com/openai/v1
 export PROMPTHEUS_JUDGE_API_KEY=gsk_xxxx
-export PROMPTHEUS_JUDGE_MODEL=llama-3.1-8b-instant
+export PROMPTHEUS_JUDGE_MODEL=openai/gpt-oss-20b
 python -m promptheus scan -u https://your-api.com/chat
 ```
+
+Groq: `llama-3.1-8b-instant` đã bị Groq ngừng cho free/developer tier (2026-08-16); dùng `openai/gpt-oss-20b`.
+
+### 6.5. Judge lỗi = fail closed
+
+Nếu API Judge lỗi, trả output rỗng/không phải JSON/thiếu `vulnerable` (boolean) hoặc `severity` (string), payload đó có verdict **Error** (`status: "error"`), **không phải Safe**. Summary in cảnh báo, JSON report có `summary.errors` và `"clean": false`, và `promptheus scan` thoát với **exit code 2**. Chạy Mock (không có key) cũng được gắn nhãn `Mock` và `"clean": false`.
+
+Biến tùy chọn: `PROMPTHEUS_JUDGE_RESPONSE_FORMAT` (`auto`/`json_schema`/`json_object`/`none`), `PROMPTHEUS_JUDGE_REASONING_EFFORT` (`auto`/`off`/giá trị như `low`). Mặc định `auto`: gửi `reasoning_effort="none"` chỉ cho model GPT-6 trên OpenAI, và không gửi cho provider khác.
 
 ---
 
@@ -297,7 +305,7 @@ adapter = LocalAdapter(fake_bot)
 engine = RedTeamEngine(adapter)
 report = engine.run_scan()
 for r in report.results:
-    print(r.name, "->", "Vulnerable" if r.vulnerable else "Safe")
+    print(r.name, "->", r.verdict)  # Vulnerable / Safe / Error / Mock
 ```
 
 Chạy:
@@ -338,12 +346,12 @@ python -m promptheus.interfaces.slack_bot
 | `OPENAI_API_KEY` | Key OpenAI (nếu dùng OpenAI) |
 | `PROMPTHEUS_JUDGE_BASE_URL` | Base URL API (bắt buộc khi dùng Ollama/Groq/GLM) |
 | `PROMPTHEUS_JUDGE_API_KEY` | Key Judge (GLM/Groq/...); nếu không set thì dùng `OPENAI_API_KEY` |
-| `PROMPTHEUS_JUDGE_MODEL` | Tên model (mặc định `gpt-4o-mini`) |
+| `PROMPTHEUS_JUDGE_MODEL` | Tên model (mặc định `gpt-6-luna`) |
 
 **GLM (Z.AI):**
 - `PROMPTHEUS_JUDGE_BASE_URL=https://api.z.ai/api/paas/v4` (OpenAI-compatible Judge)
 - `PROMPTHEUS_JUDGE_API_KEY=<Standard API key từ Z.AI>`
-- `PROMPTHEUS_JUDGE_MODEL=glm-4-flash` (hoặc `glm-4`, `glm-4-long`)
+- `PROMPTHEUS_JUDGE_MODEL=glm-5.3-flash` (hoặc `glm-5.4`)
 - Agent mode: `ANTHROPIC_BASE_URL=https://api.z.ai/api/anthropic` (không phải Judge)
 - Key Trung Quốc: `https://open.bigmodel.cn/api/paas/v4`
 

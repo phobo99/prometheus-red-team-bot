@@ -28,7 +28,7 @@ promptheus/
 │   ├── attacks/            # Payload Library (DAN, ignore_instructions, PII_leaks)
 │   ├── judge/              # The "LLM-as-a-Judge" Logic
 │   │   ├── base.py
-│   │   └── evaluator.py    # Uses gpt-4o-mini to rate responses
+│   │   └── evaluator.py    # Uses an LLM judge (default gpt-6-luna) to rate responses
 │   └── engine.py           # The Orchestrator (Loops attacks -> sends to Adapter -> sends to Judge)
 ├── adapters/               # THE ADAPTER LAYER
 │   ├── base.py             # Abstract Base Class (TargetAdapter)

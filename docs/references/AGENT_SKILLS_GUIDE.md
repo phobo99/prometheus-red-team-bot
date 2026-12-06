@@ -1162,7 +1162,7 @@ client = anthropic.Anthropic(api_key="your-api-key")
 
 # Claude Messages API supports pre-built document skills via beta headers
 response = client.messages.create(
-    model="claude-sonnet-4-20250514",
+    model="claude-sonnet-5-5",
     max_tokens=4096,
     messages=[
         {"role": "user", "content": "Create a financial dashboard in Excel"}
@@ -1198,7 +1198,7 @@ with open("my-skill.zip", "rb") as f:
 
 # Use the skill in a message by specifying the skill_id in container config
 response = client.messages.create(
-    model="claude-sonnet-4-20250514",
+    model="claude-sonnet-5-5",
     max_tokens=4096,
     messages=[{"role": "user", "content": "Use my custom skill"}],
     container={"skill_ids": [skill.id]},

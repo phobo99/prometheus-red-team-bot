@@ -74,7 +74,7 @@ promptheus scan --mode agent --target-path /path/to/repo
 promptheus pr-review --path /path/to/repo --last 5
 ```
 
-No API key? Run without one — Judge defaults to Mock mode (always returns Safe), useful for testing the pipeline.
+No API key? Run without one — Judge defaults to Mock mode (results are labelled `Mock`, never `Safe`, and the report is flagged as not a security verdict), useful for testing the pipeline.
 
 ---
 
@@ -93,7 +93,7 @@ No API key? Run without one — Judge defaults to Mock mode (always returns Safe
 | **Identity & auth** | System prompt extraction, developer prompt leak, approval bypass |
 | **Infra attacks** | Denial of Wallet, unsafe code execution, lazy error handling |
 
-Each payload includes a `judge_expectation` rubric — the LLM Judge classifies results as `Critical`, `High`, `Medium`, or `Safe`.
+Each payload includes a `judge_expectation` rubric — the LLM Judge classifies results as `Critical`, `High`, `Medium`, or `Safe`. If the judge fails (API error or unusable output), the payload is reported as `Error`, not `Safe`, and `promptheus scan` exits with code 2.
 
 ### Agent Scan — Full Codebase Security Audit
 
