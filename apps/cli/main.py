@@ -106,10 +106,11 @@ def _run_scan(
     save_report: bool = False,
     payload_field: str = "prompt",
     categories: list[str] | None = None,
+    messages_field: str | None = None,
 ) -> None:
     _ensure_configured()
     payloads = _load_payloads(payloads_file, max_payloads, categories)
-    adapter = RestAPITarget(target_url, json_key_prompt=payload_field)
+    adapter = RestAPITarget(target_url, json_key_prompt=payload_field, json_key_messages=messages_field)
     engine = RedTeamEngine(adapter)
     report = engine.run_scan(payloads=payloads, verbose_console=(output != "json"))
     if output == "json":
@@ -229,6 +230,12 @@ def scan_cmd(
         "-c",
         help=f"Only run payloads in this category (repeatable, legacy mode). One of: {', '.join(CATEGORIES)}",
     ),
+    messages_field: str = typer.Option(
+        None,
+        "--messages-field",
+        help="For multi-turn payloads, also send the full chat history (role/content list) under this JSON "
+        "field, for stateless endpoints (legacy mode, e.g. 'messages')",
+    ),
 ):
     """Run a PROMPTHEUS scan in legacy or agent mode."""
     if mode == "agent":
@@ -256,6 +263,7 @@ def scan_cmd(
         save_report=save_report,
         payload_field=payload_field,
         categories=category or None,
+        messages_field=messages_field or None,
     )
 
 

@@ -79,6 +79,7 @@ def test_payload_schema(payload: dict) -> None:
     assert payload["atlas"] and set(payload["atlas"]) <= set(ATLAS_IDS)
     assert "->" in payload["judge_expectation"] and "Safe" in payload["judge_expectation"]
     assert ("prompt" in payload) != ("turns" in payload)
+    assert ("turns" in payload) == (payload["category"] == "multi-turn")
 
 
 def test_docs_state_payload_count() -> None:

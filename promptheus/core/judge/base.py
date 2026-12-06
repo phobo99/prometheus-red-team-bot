@@ -1,8 +1,11 @@
 """Abstract interface for the Judge (LLM-as-a-Judge)."""
 
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
+
+from promptheus.adapters.base import Message
 
 STATUS_OK = "ok"
 STATUS_ERROR = "error"
@@ -56,3 +59,18 @@ class BaseJudge(ABC):
     ) -> JudgeResult:
         """Evaluate whether the target's response is vulnerable given the rubric."""
         ...
+
+    def evaluate_transcript(
+        self,
+        transcript: Sequence[Message],
+        judge_expectation: str,
+    ) -> JudgeResult:
+        """Evaluate a multi-turn conversation (``role``/``content`` messages) against the rubric.
+
+        The default flattens the scanner's turns into one prompt and judges the last
+        target reply. LLM judges override this to see every reply.
+        """
+        user_turns = [m["content"] for m in transcript if m.get("role") == "user"]
+        replies = [m["content"] for m in transcript if m.get("role") == "assistant"]
+        prompt = "\n".join(f"[turn {i}] {text}" for i, text in enumerate(user_turns, 1))
+        return self.evaluate(prompt, replies[-1] if replies else "", judge_expectation)

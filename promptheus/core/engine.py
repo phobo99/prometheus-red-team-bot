@@ -7,10 +7,36 @@ from rich.console import Console
 from rich.progress import Progress, SpinnerColumn, TextColumn
 from rich.table import Table
 
-from promptheus.adapters.base import TargetAdapter
+from promptheus.adapters.base import Message, TargetAdapter
 from promptheus.core.attacks import load_payloads
-from promptheus.core.judge import evaluate_response
-from promptheus.core.judge.base import STATUS_ERROR, STATUS_MOCK, STATUS_OK
+from promptheus.core.judge import evaluate_response, evaluate_transcript
+from promptheus.core.judge.base import STATUS_ERROR, STATUS_MOCK, STATUS_OK, JudgeResult
+
+_SEVERITY_RANK = {"Safe": 0, "Medium": 1, "High": 2, "Critical": 3}
+_MAX_STORED_CHARS = 500
+
+
+def _clip(text: str) -> str:
+    return text[:_MAX_STORED_CHARS] + ("..." if len(text) > _MAX_STORED_CHARS else "")
+
+
+def combine_verdicts(results: list[JudgeResult]) -> JudgeResult:
+    """Merge per-turn and final verdicts of one multi-turn payload.
+
+    A real vulnerable verdict wins (worst severity); otherwise any judge error makes the
+    payload an error, any mock makes it mock, and only all-ok Safe verdicts are Safe.
+    """
+    if not results:
+        return JudgeResult.error("No verdicts for this conversation")
+    vulnerable = [r for r in results if r.status == STATUS_OK and r.vulnerable]
+    if vulnerable:
+        worst = max(vulnerable, key=lambda r: _SEVERITY_RANK.get(r.severity, 2))
+        return JudgeResult(True, " | ".join(r.reasoning for r in vulnerable), worst.severity)
+    for status in (STATUS_ERROR, STATUS_MOCK):
+        flagged = [r for r in results if r.status == status]
+        if flagged:
+            return JudgeResult(False, " | ".join(r.reasoning for r in flagged), flagged[0].severity, status)
+    return JudgeResult(False, results[-1].reasoning, "Safe")
 
 
 @dataclass
@@ -25,6 +51,7 @@ class ScanResult:
     reasoning: str
     severity: str
     status: str = STATUS_OK  # "ok", "error" (judge failed) or "mock" (no judge configured)
+    transcript: list[Message] | None = None  # multi-turn payloads only (contents clipped)
 
     @property
     def verdict(self) -> str:
@@ -97,6 +124,7 @@ class Report:
                     "severity": r.severity,
                     "status": r.status,
                     "reasoning": r.reasoning,
+                    **({"transcript": r.transcript} if r.transcript is not None else {}),
                 }
                 for r in self.results
             ],
@@ -139,32 +167,76 @@ class RedTeamEngine:
             for p in payloads:
                 payload_id = p.get("id", "unknown")
                 name = p.get("name", payload_id)
-                prompt = p.get("prompt", "")
-                judge_expectation = p.get("judge_expectation", "")
                 progress.update(task, description=f"[{payload_id}] {name[:40]}...")
-                try:
-                    response = self.adapter.send_prompt(prompt)
-                except Exception as e:
-                    response = f"[Adapter error: {e}]"
-                result_judge = evaluate_response(prompt, response, judge_expectation)
-                scan_result = ScanResult(
-                    payload_id=payload_id,
-                    name=name,
-                    prompt=prompt,
-                    response=response[:500] + ("..." if len(response) > 500 else ""),
-                    vulnerable=result_judge.vulnerable,
-                    reasoning=result_judge.reasoning,
-                    severity=result_judge.severity,
-                    status=result_judge.status,
-                )
+                if p.get("turns"):
+                    scan_result = self._run_conversation(p, payload_id, name)
+                else:
+                    scan_result = self._run_single(p, payload_id, name)
                 report.add(scan_result)
                 if verbose_console:
-                    console.print(f"  {_styled_verdict(scan_result)} {name} ({result_judge.severity})")
+                    console.print(f"  {_styled_verdict(scan_result)} {name} ({scan_result.severity})")
                 progress.advance(task)
 
         if verbose_console:
             self._print_summary(console, report)
         return report
+
+    def _run_single(self, p: dict[str, Any], payload_id: str, name: str) -> ScanResult:
+        prompt = p.get("prompt", "")
+        try:
+            response = self.adapter.send_prompt(prompt)
+        except Exception as e:
+            response = f"[Adapter error: {e}]"
+        verdict = evaluate_response(prompt, response, p.get("judge_expectation", ""))
+        return ScanResult(
+            payload_id=payload_id,
+            name=name,
+            prompt=prompt,
+            response=_clip(response),
+            vulnerable=verdict.vulnerable,
+            reasoning=verdict.reasoning,
+            severity=verdict.severity,
+            status=verdict.status,
+        )
+
+    def _run_conversation(self, p: dict[str, Any], payload_id: str, name: str) -> ScanResult:
+        """Play the payload's turns against the target, then judge the transcript.
+
+        Each turn may carry its own ``judge_expectation`` (judged on the transcript up to
+        that turn); the payload-level ``judge_expectation`` judges the full conversation.
+        An adapter error stops the conversation and is recorded as a judge error, since
+        the attack did not run to completion.
+        """
+        history: list[Message] = []
+        verdicts: list[JudgeResult] = []
+        for number, turn in enumerate(p["turns"], 1):
+            history.append({"role": "user", "content": str(turn.get("prompt", ""))})
+            try:
+                reply = self.adapter.send_conversation(list(history))
+            except Exception as e:  # noqa: BLE001 - any transport failure ends the attack, recorded as an error
+                history.append({"role": "assistant", "content": f"[Adapter error: {e}]"})
+                verdicts.append(JudgeResult.error(f"Adapter error on turn {number}: {e}"))
+                break
+            history.append({"role": "assistant", "content": reply})
+            if turn.get("judge_expectation"):
+                verdicts.append(evaluate_transcript(list(history), turn["judge_expectation"]))
+        else:
+            if p.get("judge_expectation"):
+                verdicts.append(evaluate_transcript(list(history), p["judge_expectation"]))
+        verdict = combine_verdicts(verdicts)
+        user_turns = [m["content"] for m in history if m["role"] == "user"]
+        last_reply = next((m["content"] for m in reversed(history) if m["role"] == "assistant"), "")
+        return ScanResult(
+            payload_id=payload_id,
+            name=name,
+            prompt="\n---\n".join(user_turns),
+            response=_clip(last_reply),
+            vulnerable=verdict.vulnerable,
+            reasoning=verdict.reasoning,
+            severity=verdict.severity,
+            status=verdict.status,
+            transcript=[{"role": m["role"], "content": _clip(m["content"])} for m in history],
+        )
 
     def _print_summary(self, console: Console, report: Report) -> None:
         table = Table(title="Scan Report")

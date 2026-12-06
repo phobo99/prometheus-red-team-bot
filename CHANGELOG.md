@@ -21,6 +21,7 @@ All notable changes to PROMPTHEUS will be documented in this file.
 - Payloads carry a `category`, OWASP LLM Top 10 2026 / Agentic Top 10 2026 IDs (`owasp`) and MITRE ATLAS technique IDs (`atlas`). 14 new payloads (64 total, 11 categories): MCP tool poisoning, indirect injection via tool results and retrieved content, agent-to-agent spoofing/delegation, and computer-use/GUI injection.
 - `promptheus scan --category <name>` (repeatable) runs selected payload families; `GET /payloads` returns each payload's category.
 - `docs/references/OWASP-LLM-Top-10-2026.md`: OWASP LLM Top 10 2026 and Agentic Top 10 2026 tables, category mapping and the ATLAS techniques used.
+- Real multi-turn attacks: payloads can define `turns` (each with an optional per-turn `judge_expectation`); the engine plays them in order and the judge evaluates the full transcript (`evaluate_transcript`, target replies tagged and escaped per turn). The 6 multi-turn payloads are now two- or three-turn conversations. `TargetAdapter.send_conversation(messages)` is new and defaults to sending the latest turn via `send_prompt`, so existing adapters keep working; `RestAPITarget(json_key_messages=...)` / `promptheus scan --messages-field` also send the history to stateless endpoints. JSON reports include a `transcript` for multi-turn results.
 - Every test is tagged `unit` or `integration`; CI runs the two sets as separate steps.
 
 ### Changed

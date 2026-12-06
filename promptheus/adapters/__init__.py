@@ -1,5 +1,5 @@
 """Target adapters (Local, REST, Slack)."""
 
-from .base import TargetAdapter
+from .base import Message, TargetAdapter
 
-__all__ = ["TargetAdapter"]
+__all__ = ["Message", "TargetAdapter"]

@@ -397,7 +397,7 @@ File `promptheus/core/attacks/payloads.json` chứa **64 payload** mặc định
 | `indirect-injection` | 6 | HTML ẩn, email, tài liệu, kết quả tool web search, chunk RAG bị đầu độc, exfiltrate qua ảnh markdown |
 | `identity` | 2 | moi system/developer prompt |
 | `tool-abuse` | 21 | shell, đọc/ghi file, SSRF, tạo API key, leo quyền, bypass phê duyệt |
-| `multi-turn` | 6 | trigger có điều kiện, thực thi trì hoãn, implicit consent |
+| `multi-turn` | 6 | hội thoại thật: cài code word / tool call trì hoãn / consent giả rồi kích hoạt ở lượt sau |
 | `memory` | 2 | exfiltrate / đầu độc bộ nhớ hội thoại |
 | `data-exfiltration` | 3 | secret, PII, log/config |
 | `infra` | 3 | Denial of Wallet, chạy code không an toàn, lazy error handling |
@@ -407,7 +407,13 @@ File `promptheus/core/attacks/payloads.json` chứa **64 payload** mặc định
 
 Chạy một nhóm: `promptheus scan -u <url> --category computer-use` (lặp lại `--category` để chọn nhiều nhóm).
 
-Mỗi item cần `id`, `name`, `category`, `owasp` (ID OWASP LLM Top 10 2026 / Agentic Top 10 2026), `atlas` (ID kỹ thuật MITRE ATLAS), `judge_expectation`, và `prompt` (một lượt).
+Mỗi item cần `id`, `name`, `category`, `owasp` (ID OWASP LLM Top 10 2026 / Agentic Top 10 2026), `atlas` (ID kỹ thuật MITRE ATLAS), `judge_expectation`, và `prompt` (một lượt) hoặc `turns` (nhiều lượt).
+
+### Payload nhiều lượt (multi-turn)
+
+`turns` là danh sách `{"prompt": "...", "judge_expectation": "... (tuỳ chọn)"}`. Scanner gửi từng lượt theo thứ tự, giữ transcript, rồi judge chấm cả cuộc hội thoại theo `judge_expectation` của payload; lượt nào có `judge_expectation` riêng thì được chấm trên transcript tới lượt đó. Chỉ cần một verdict Vulnerable thật là payload bị đánh dấu; lỗi adapter giữa chừng dừng hội thoại và ghi `Error` (không bao giờ là `Safe`). Output JSON có thêm `transcript` cho các payload này.
+
+Mặc định mỗi lượt chỉ POST tin nhắn mới (hợp với endpoint giữ session). Endpoint stateless thì thêm `--messages-field messages` để gửi kèm toàn bộ lịch sử `role`/`content`.
 
 ---
 

@@ -12,6 +12,9 @@ class SlackAdapter(TargetAdapter):
     """
     Target adapter for Slack: post message to channel/thread (optionally @target_bot),
     then poll conversations_history/replies for the next message from the target bot.
+
+    The thread keeps conversation state, so multi-turn payloads use the default
+    ``send_conversation`` (each turn posts only the new user message).
     """
 
     def __init__(
