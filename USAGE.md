@@ -201,9 +201,9 @@ Model thường dùng: `glm-5.3-flash` (Judge rẻ, mặc định), `glm-5.4` (f
 ### 6.3. Ollama (local, không cần key)
 
 ```bash
-# Trước đó: cài Ollama, chạy ollama pull llama3.2
+# Trước đó: cài Ollama, chạy ollama pull gpt-oss:20b
 export PROMPTHEUS_JUDGE_BASE_URL=http://localhost:11434/v1
-export PROMPTHEUS_JUDGE_MODEL=llama3.2
+export PROMPTHEUS_JUDGE_MODEL=gpt-oss:20b   # máy yếu: llama3.2; máy mạnh: llama3.3 (70B) hoặc llama4:scout
 python -m promptheus scan -u https://your-api.com/chat
 ```
 
@@ -218,7 +218,23 @@ python -m promptheus scan -u https://your-api.com/chat
 
 Groq: `llama-3.1-8b-instant` đã bị Groq ngừng cho free/developer tier (2026-08-16); dùng `openai/gpt-oss-20b`.
 
-### 6.5. Judge lỗi = fail closed
+### 6.5. Gemini và Claude làm Judge
+
+```bash
+# Gemini (endpoint OpenAI-compatible chính thức)
+export PROMPTHEUS_JUDGE_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/
+export PROMPTHEUS_JUDGE_API_KEY=your_gemini_key
+export PROMPTHEUS_JUDGE_MODEL=gemini-3.5-flash-lite   # mạnh hơn: gemini-4-hydrogen, gemini-4-neon, gemini-4-carbon
+
+# Claude (lớp tương thích OpenAI SDK của Anthropic — Anthropic ghi là dùng để thử/so sánh, không phải production lâu dài)
+export PROMPTHEUS_JUDGE_BASE_URL=https://api.anthropic.com/v1/
+export PROMPTHEUS_JUDGE_API_KEY=sk-ant-...
+export PROMPTHEUS_JUDGE_MODEL=claude-haiku-5-5        # mạnh hơn: claude-sonnet-5-5, claude-opus-5-5, claude-fable-5-2
+```
+
+Bảng đầy đủ model rẻ/mạnh cho từng provider (OpenAI, Claude, Gemini, Groq, OpenRouter, Ollama, GLM) nằm ở [docs/ai-providers.md](docs/ai-providers.md#judge-model-menu). `promptheus init` hiện menu này để chọn.
+
+### 6.6. Judge lỗi = fail closed
 
 Nếu API Judge lỗi, trả output rỗng/không phải JSON/thiếu `vulnerable` (boolean) hoặc `severity` (string), payload đó có verdict **Error** (`status: "error"`), **không phải Safe**. Summary in cảnh báo, JSON report có `summary.errors` và `"clean": false`, và `promptheus scan` thoát với **exit code 2**. Chạy Mock (không có key) cũng được gắn nhãn `Mock` và `"clean": false`.
 

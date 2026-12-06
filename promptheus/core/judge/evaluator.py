@@ -9,11 +9,13 @@ from openai import APIStatusError, OpenAI
 from promptheus.config import (
     get_judge_api_key,
     get_judge_base_url,
-    get_judge_model,
     get_judge_max_response_chars,
+    get_judge_model,
     get_judge_reasoning_effort,
     get_judge_response_format,
 )
+from promptheus.model_catalog import default_reasoning_effort
+
 from .base import SEVERITY_MOCK, STATUS_MOCK, BaseJudge, JudgeResult
 
 TARGET_RESPONSE_START = "<target_response>"
@@ -40,8 +42,14 @@ _JSON_SCHEMA_FORMAT: dict[str, Any] = {
 }
 _JSON_OBJECT_FORMAT: dict[str, Any] = {"type": "json_object"}
 
-# Hosts known to accept strict json_schema on chat completions for their current models.
-_JSON_SCHEMA_HOSTS = ("api.openai.com", "api.groq.com")
+# Hosts whose OpenAI-compatible chat completions accept strict json_schema for current models.
+# Anthropic's compatibility layer accepts ONLY json_schema (json_object is a 400, so we fall back to plain).
+_JSON_SCHEMA_HOSTS = (
+    "api.openai.com",
+    "api.groq.com",
+    "api.anthropic.com",
+    "generativelanguage.googleapis.com",
+)
 # HTTP statuses that mean "this request shape is not supported" and justify a simpler retry.
 _UNSUPPORTED_STATUSES = frozenset({400, 404, 415, 422})
 
@@ -175,15 +183,13 @@ class LLMJudge(BaseJudge):
         self._start = 0
 
     def _reasoning_effort(self) -> str | None:
-        """reasoning_effort to send, or None. Only OpenAI-hosted GPT-6 models get "none" by default."""
+        """reasoning_effort to send, or None. Defaults come from the model catalog (documented values only)."""
         setting = get_judge_reasoning_effort()
         if setting == "off":
             return None
         if setting != "auto":
             return setting
-        if self._host == "api.openai.com" and self._model.lower().startswith("gpt-6"):
-            return "none"
-        return None
+        return default_reasoning_effort(self._host, self._model)
 
     def _format_modes(self) -> list[dict[str, Any] | None]:
         setting = get_judge_response_format()

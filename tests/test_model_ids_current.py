@@ -16,6 +16,7 @@ CHECKED_FILES = [
     "docs/references/AGENT_SKILLS_GUIDE.md",
     "run_glm.sh",
     "apps/cli/wizard.py",
+    "promptheus/model_catalog.py",
     "promptheus/config.py",
     "promptheus/core/judge/evaluator.py",
     "tests/conftest.py",
@@ -27,6 +28,7 @@ DEAD_IDS = [
     "claude-3-5-",
     "claude-sonnet-4-20250514",
     "glm-4-flash",
+    "gemini-4-argon",
 ]
 
 
@@ -35,7 +37,7 @@ def test_no_dead_model_ids(relative: str) -> None:
     text = (ROOT / relative).read_text(encoding="utf-8")
     for line in text.splitlines():
         lowered = line.lower()
-        if "no longer" in lowered or "retired" in lowered or "không còn" in lowered or "đã bị" in lowered:
+        if "no longer" in lowered or "retired" in lowered or "deprecated" in lowered or "không còn" in lowered or "đã bị" in lowered:
             continue
         for dead in DEAD_IDS:
             assert dead not in line, f"{relative}: {dead!r} in {line.strip()!r}"

@@ -88,8 +88,9 @@ def get_judge_reasoning_effort() -> str:
     """
     reasoning_effort for the judge. Env: PROMPTHEUS_JUDGE_REASONING_EFFORT.
 
-    ``auto`` (default) sends ``none`` only to OpenAI-hosted GPT-6 models and nothing
-    to other providers. ``off`` never sends it. Any other value (for example ``low``)
+    ``auto`` (default) sends only documented values from ``promptheus.model_catalog``:
+    ``none`` to OpenAI gpt-6-luna / gpt-6-sol / gpt-6.1-terra, ``low`` to gpt-6.1-sol and
+    Gemini 3/4, and nothing to other models or providers. ``off`` never sends it. Any other value (for example ``low``)
     is sent as-is, so use it only with providers that accept ``reasoning_effort``.
     """
     return (os.getenv("PROMPTHEUS_JUDGE_REASONING_EFFORT") or "auto").strip().lower()

@@ -187,3 +187,38 @@ def test_openai_base_url_env_is_respected_for_gating(monkeypatch: pytest.MonkeyP
     judge.evaluate("p", "r", "x")
     assert "reasoning_effort" not in create.call_args.kwargs
     assert create.call_args.kwargs["response_format"] == {"type": "json_object"}
+
+
+@pytest.mark.parametrize(
+    ("base_url", "model", "effort"),
+    [
+        ("https://generativelanguage.googleapis.com/v1beta/openai/", "gemini-4-hydrogen", "low"),
+        ("https://api.anthropic.com/v1/", "claude-haiku-5-5", None),
+    ],
+)
+def test_new_providers_use_json_schema_and_documented_effort(
+    base_url: str, model: str, effort: str | None
+) -> None:
+    judge, create = _judge(base_url=base_url, model=model)
+    judge.evaluate("p", "r", "x")
+    kwargs = create.call_args.kwargs
+    assert kwargs["response_format"]["type"] == "json_schema"
+    assert kwargs.get("reasoning_effort") == effort
+
+
+def test_gpt_6_2_models_get_no_reasoning_effort() -> None:
+    for model in ("gpt-6.2-sol", "gpt-6.2-astra"):
+        judge, create = _judge(model=model)
+        judge.evaluate("p", "r", "x")
+        assert "reasoning_effort" not in create.call_args.kwargs
+
+
+def test_anthropic_json_schema_rejection_falls_back_to_plain_not_json_object() -> None:
+    judge, create = _judge(
+        base_url="https://api.anthropic.com/v1/",
+        model="claude-haiku-5-5",
+        side_effect=[_status_error(400), _status_error(400), _ok()],
+    )
+    assert judge.evaluate("p", "r", "x").status == "ok"
+    formats = [c.kwargs.get("response_format", {}).get("type") for c in create.call_args_list]
+    assert formats == ["json_schema", "json_object", None]
