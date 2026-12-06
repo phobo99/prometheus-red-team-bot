@@ -5,7 +5,7 @@ from __future__ import annotations
 import fnmatch
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -130,7 +130,7 @@ def generate_risk_map(threat_model_path: Path, output_path: Path) -> None:
         TIER_SKIP: list(STATIC_SKIP_PATTERNS),
         "_meta": {
             "generated_from": "THREAT_MODEL.json",
-            "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "generated_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "overrides_applied": False,
         },
     }

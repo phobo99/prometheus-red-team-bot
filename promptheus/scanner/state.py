@@ -7,7 +7,7 @@ import os
 import subprocess
 import tempfile
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Dict, Iterator, Mapping, Optional
 
@@ -127,7 +127,7 @@ def get_repo_branch(repo: Path) -> Optional[str]:
 
 def utc_timestamp() -> str:
     """Return current UTC timestamp in ISO format."""
-    timestamp = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    timestamp = datetime.now(UTC).replace(microsecond=0).isoformat()
     return timestamp.replace("+00:00", "Z")
 
 

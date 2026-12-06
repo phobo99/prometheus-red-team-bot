@@ -2,24 +2,28 @@
 
 import asyncio
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import typer
 from rich.console import Console
 from rich.table import Table
 
+from apps.cli.wizard import run_wizard
 from promptheus.adapters.rest import RestAPITarget
 from promptheus.config import get_resolved_config_display, reload_config
 from promptheus.config_store import config_exists
 from promptheus.core.attacks import load_payloads
 from promptheus.core.engine import RedTeamEngine
-from promptheus.diff import get_diff_from_commit_list, get_diff_from_commits, get_last_n_commits, parse_unified_diff
+from promptheus.diff import (
+    get_diff_from_commit_list,
+    get_diff_from_commits,
+    get_last_n_commits,
+    parse_unified_diff,
+)
 from promptheus.diff.parser import DiffContext
 from promptheus.scanner import Scanner
 from promptheus.scanner.scanner import _EstimateCostExit
-
-from apps.cli.wizard import run_wizard
 
 app = typer.Typer(help="PROMPTHEUS Red-Team CLI")
 
@@ -65,7 +69,7 @@ def _ensure_configured() -> None:
 def _save_report(content: str, *, prefix: str) -> Path:
     reports_dir = Path(__file__).resolve().parents[2] / "data" / "reports"
     reports_dir.mkdir(parents=True, exist_ok=True)
-    ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    ts = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
     out_path = reports_dir / f"{prefix}_{ts}.json"
     out_path.write_text(content, encoding="utf-8")
     return out_path

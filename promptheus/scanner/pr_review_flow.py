@@ -397,7 +397,7 @@ class PRReviewAttemptRunner:
                             ),
                             timeout=ctx.pr_timeout_seconds,
                         )
-                    except asyncio.TimeoutError:
+                    except TimeoutError:
                         attempt_error = (
                             f"PR code review attempt {attempt_num}/{pr_review_attempts} timed out after "
                             f"{ctx.pr_timeout_seconds}s."
@@ -408,7 +408,7 @@ class PRReviewAttemptRunner:
                             await asyncio.wait_for(client.close(), timeout=5.0)
                         except Exception:
                             pass
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 # Context manager __aexit__ itself timed out during cleanup
                 if not attempt_error:
                     attempt_error = (

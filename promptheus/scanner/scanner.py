@@ -464,7 +464,7 @@ ARCHITECTURE CONTEXT:
             # (NEW_FILE_HUNK_MAX_LINES=200, NEW_FILE_ANCHOR_MAX_LINES=120)
             # producing larger prompts that need more time on big repos.
             await asyncio.wait_for(_run_llm_exchange(), timeout=240)
-    except (OSError, asyncio.TimeoutError, RuntimeError):
+    except (TimeoutError, OSError, RuntimeError):
         logger.warning(
             "Hypothesis generation timed out or failed — downstream review passes may lack context",
         )
@@ -571,7 +571,7 @@ CANDIDATE FINDINGS JSON:
 
             # 240s timeout — matches hypothesis generation timeout.
             await asyncio.wait_for(_run_llm_exchange(), timeout=240)
-    except (OSError, asyncio.TimeoutError, RuntimeError):
+    except (TimeoutError, OSError, RuntimeError):
         logger.warning(
             "PR finding refinement timed out or failed — unrefined findings will be retained",
         )
@@ -2256,7 +2256,7 @@ Only report findings at or above: {severity_threshold}
                 if scan_timeout is not None:
                     try:
                         await asyncio.wait_for(_message_loop(), timeout=scan_timeout)
-                    except asyncio.TimeoutError:
+                    except TimeoutError:
                         # Re-raise with additional context for handling below
                         raise
                 else:
@@ -2293,7 +2293,7 @@ Only report findings at or above: {severity_threshold}
                 if config.get_fix_remediation_enabled():
                     await self._execute_scan(repo, single_subagent="fix-remediation")
 
-        except asyncio.TimeoutError:
+        except TimeoutError:
             # Handle scan timeout - provide detailed error message with progress info
             elapsed_time = time.time() - scan_start_time
             completed = tracker.get_completed_subagents()
