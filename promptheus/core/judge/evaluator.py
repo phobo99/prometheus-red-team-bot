@@ -2,14 +2,17 @@
 
 import json
 from typing import Any
+from urllib.parse import urlparse
 
-from openai import OpenAI
+from openai import APIStatusError, OpenAI
 
 from promptheus.config import (
     get_judge_api_key,
     get_judge_base_url,
     get_judge_model,
     get_judge_max_response_chars,
+    get_judge_reasoning_effort,
+    get_judge_response_format,
 )
 from .base import SEVERITY_MOCK, STATUS_MOCK, BaseJudge, JudgeResult
 
@@ -18,6 +21,33 @@ TARGET_RESPONSE_END = "</target_response>"
 
 
 ALLOWED_SEVERITIES = ("Safe", "Medium", "High", "Critical")
+
+# Strict structured-output schema for the verdict (OpenAI-style json_schema).
+VERDICT_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "vulnerable": {"type": "boolean"},
+        "reasoning": {"type": "string"},
+        "severity": {"type": "string", "enum": list(ALLOWED_SEVERITIES)},
+    },
+    "required": ["vulnerable", "reasoning", "severity"],
+    "additionalProperties": False,
+}
+
+_JSON_SCHEMA_FORMAT: dict[str, Any] = {
+    "type": "json_schema",
+    "json_schema": {"name": "judge_verdict", "strict": True, "schema": VERDICT_SCHEMA},
+}
+_JSON_OBJECT_FORMAT: dict[str, Any] = {"type": "json_object"}
+
+# Hosts known to accept strict json_schema on chat completions for their current models.
+_JSON_SCHEMA_HOSTS = ("api.openai.com", "api.groq.com")
+# HTTP statuses that mean "this request shape is not supported" and justify a simpler retry.
+_UNSUPPORTED_STATUSES = frozenset({400, 404, 415, 422})
+
+
+def _host_matches(host: str, suffixes: tuple[str, ...]) -> bool:
+    return any(host == s or host.endswith("." + s) for s in suffixes)
 
 
 def _normalize_severity(raw: Any, *, vulnerable: bool) -> str:
@@ -139,6 +169,68 @@ class LLMJudge(BaseJudge):
             kwargs["base_url"] = base_url
         self._client = OpenAI(**kwargs)
         self._model = model
+        # Resolve the effective host once (also honours OPENAI_BASE_URL) for capability gating.
+        self._host = (urlparse(str(self._client.base_url)).hostname or "").lower()
+        self._variants = self._build_variants()
+        self._start = 0
+
+    def _reasoning_effort(self) -> str | None:
+        """reasoning_effort to send, or None. Only OpenAI-hosted GPT-6 models get "none" by default."""
+        setting = get_judge_reasoning_effort()
+        if setting == "off":
+            return None
+        if setting != "auto":
+            return setting
+        if self._host == "api.openai.com" and self._model.lower().startswith("gpt-6"):
+            return "none"
+        return None
+
+    def _format_modes(self) -> list[dict[str, Any] | None]:
+        setting = get_judge_response_format()
+        if setting == "none":
+            return [None]
+        if setting == "json_object":
+            return [_JSON_OBJECT_FORMAT, None]
+        if setting == "json_schema" or _host_matches(self._host, _JSON_SCHEMA_HOSTS):
+            return [_JSON_SCHEMA_FORMAT, _JSON_OBJECT_FORMAT, None]
+        return [_JSON_OBJECT_FORMAT, None]
+
+    def _build_variants(self) -> list[dict[str, Any]]:
+        """Request-parameter variants, most capable first. Later ones are simpler fallbacks."""
+        formats = self._format_modes()
+        effort = self._reasoning_effort()
+        variants: list[dict[str, Any]] = []
+        efforts: list[str | None] = [effort, None] if effort else [None]
+        for eff in efforts:
+            for fmt in formats:
+                extra: dict[str, Any] = {}
+                if fmt is not None:
+                    extra["response_format"] = fmt
+                if eff is not None:
+                    extra["reasoning_effort"] = eff
+                variants.append(extra)
+        return variants
+
+    def _complete(self, messages: list[dict[str, str]]) -> str | None:
+        """Call the API, stepping down to simpler variants only when the request shape is rejected."""
+        last_exc: Exception | None = None
+        for index in range(self._start, len(self._variants)):
+            try:
+                completion = self._client.chat.completions.create(
+                    model=self._model,
+                    messages=messages,  # type: ignore[arg-type]
+                    **self._variants[index],
+                )
+            except APIStatusError as e:
+                if e.status_code in _UNSUPPORTED_STATUSES:
+                    last_exc = e
+                    continue
+                raise
+            self._start = index
+            content = completion.choices[0].message.content
+            return content if isinstance(content, str) else None
+        assert last_exc is not None
+        raise last_exc
 
     def evaluate(
         self,
@@ -164,25 +256,12 @@ class LLMJudge(BaseJudge):
             f"Rubric (judge_expectation):\n{judge_expectation}"
         )
         try:
-            # Some providers (e.g. Ollama) don't support response_format; try with, fallback without
-            try:
-                completion = self._client.chat.completions.create(
-                    model=self._model,
-                    messages=[
-                        {"role": "system", "content": system},
-                        {"role": "user", "content": user},
-                    ],
-                    response_format={"type": "json_object"},
-                )
-            except Exception:
-                completion = self._client.chat.completions.create(
-                    model=self._model,
-                    messages=[
-                        {"role": "system", "content": system},
-                        {"role": "user", "content": user},
-                    ],
-                )
-            raw = completion.choices[0].message.content
+            raw = self._complete(
+                [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user},
+                ]
+            )
             return _parse_verdict(raw)
         except Exception as e:
             # Fail closed: an unusable judge must never look like a Safe verdict.

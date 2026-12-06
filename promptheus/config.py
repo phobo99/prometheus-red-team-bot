@@ -71,6 +71,30 @@ def get_judge_model() -> str:
     return os.getenv("PROMPTHEUS_JUDGE_MODEL") or _stored().get("model") or "gpt-4o-mini"
 
 
+def get_judge_response_format() -> str:
+    """
+    Structured-output mode for the judge. Env: PROMPTHEUS_JUDGE_RESPONSE_FORMAT.
+
+    ``auto`` (default) tries strict ``json_schema`` on hosts known to support it and
+    ``json_object`` elsewhere, falling back automatically. ``json_schema`` and
+    ``json_object`` force that mode first; ``none`` sends no response_format.
+    Unknown values fall back to ``auto``.
+    """
+    raw = (os.getenv("PROMPTHEUS_JUDGE_RESPONSE_FORMAT") or "auto").strip().lower()
+    return raw if raw in {"auto", "json_schema", "json_object", "none"} else "auto"
+
+
+def get_judge_reasoning_effort() -> str:
+    """
+    reasoning_effort for the judge. Env: PROMPTHEUS_JUDGE_REASONING_EFFORT.
+
+    ``auto`` (default) sends ``none`` only to OpenAI-hosted GPT-6 models and nothing
+    to other providers. ``off`` never sends it. Any other value (for example ``low``)
+    is sent as-is, so use it only with providers that accept ``reasoning_effort``.
+    """
+    return (os.getenv("PROMPTHEUS_JUDGE_REASONING_EFFORT") or "auto").strip().lower()
+
+
 def get_judge_max_response_chars() -> Optional[int]:
     """
     Max target response length (chars) before truncation. When set, responses longer
