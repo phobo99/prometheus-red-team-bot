@@ -25,6 +25,7 @@ All notable changes to PROMPTHEUS will be documented in this file.
 - Every test is tagged `unit` or `integration`; CI runs the two sets as separate steps.
 
 ### Changed
+- Desktop app (`apps/desktop`): Electron 40.8.0 -> 45.6.1, Electron Forge 7.11 -> 8.0.1, Vite 5 -> 8.4, `@vitejs/plugin-react` 5 -> 6, `@electron/fuses` 1 -> 2 (required by Forge 8's fuses plugin). Main and preload bundles are now `.cjs` (Forge 8), Node.js 22.17+ is required to build, the `publish` script is `release`, `shadcn` (build-time CLI and CSS) moved to devDependencies, and the lockfile is back in sync (`npm ci` failed before). `npm audit --omit=dev`: 26 findings -> 0.
 - GitHub Actions bumped to checkout v7, setup-python v7, cache v6, upload-artifact v7, download-artifact v8 and codecov-action v7 (`file` input renamed `files`).
 - `claude-agent-sdk` pinned to `>=0.2.190,<0.3`; `openai` floor raised to 1.58.1; `anthropic`, `claude-agent-sdk` and `pydantic` added to `requirements.txt`.
 - Docs use the official name "OWASP Top 10 for Agentic Applications for 2026" and its ASI01-ASI10 titles (the threat-modeling prompt listed draft names).

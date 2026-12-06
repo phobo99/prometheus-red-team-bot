@@ -10,7 +10,7 @@ The app supports three modes:
 
 ## Prerequisites
 
-- **Node.js** 18+ and npm (for building and development)
+- **Node.js** 22.17+ and npm (Electron Forge 8 requirement; for building and development)
 - To **build the bundled CLI** (for packaging): Python 3 with Promptheus deps, and PyInstaller (`pip install pyinstaller`)
 
 ## Development
@@ -47,7 +47,11 @@ The packaged app ships with a standalone Promptheus CLI binary (built with PyIns
 
 ## Scripts
 
+Stack: Electron 45, Electron Forge 8 (Vite plugin, main/preload emitted as `.cjs`), Vite 8, React 19, Tailwind CSS 4.
+
+
 - `npm start` — run the app in development
 - `npm run package` — package the app (no installer)
-- `npm run make` — package and create installer / app bundle
+- `npm run make` — package and create installer / app bundle (Forge 8 writes DMGs to `out/make/dmg/<arch>/`)
+- `npm run release` — publish artifacts (`electron-forge release`, formerly `publish`)
 - `npm run build:cli` — build the standalone CLI into `resources/bin/` (run from repo root: `node apps/desktop/scripts/build-cli.js`)
