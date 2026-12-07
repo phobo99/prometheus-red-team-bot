@@ -255,6 +255,21 @@ python -m promptheus scan -u https://your-api.com/chat
 python -m promptheus scan --target-url https://your-api.com/chat
 ```
 
+Kiểm tra hồi quy và CI:
+
+```bash
+# Ghi report JSON + SARIF; exit 1 nếu có lỗi High/Critical, exit 2 nếu scan chưa trọn (judge lỗi, bị cap)
+promptheus scan -u https://your-api.com/chat --report-file report.json --sarif promptheus.sarif --fail-on high
+
+# Sau khi sửa: chỉ chạy lại các payload từng bị lỗi (mặc định >= High)
+promptheus scan -u https://your-api.com/chat --replay-from report.json --report-file replay.json
+
+# So sánh hai report: new_vulnerable / fixed / still_vulnerable / new_safe / skipped_or_error
+promptheus diff report.json replay.json   # exit 1 nếu có new_vulnerable, 2 nếu file hỏng
+```
+
+Report JSON có `category`, `owasp`, `atlas`, `prompt`, `response` cho từng payload và `summary.grade` (A-D, `null` khi scan chưa trọn). GitHub Action: xem [docs/ci.md](docs/ci.md).
+
 ### 7.2. Dashboard (Streamlit)
 
 Giao diện web: nhập URL → bấm **Start Attack** → xem bảng kết quả (hàng Vulnerable màu đỏ).

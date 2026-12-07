@@ -154,6 +154,13 @@ promptheus scan --mode agent \
   --target-path <path> \
   --model sonnet                         # Full codebase audit with AI agents
 
+# CI and regression checks (legacy scan)
+promptheus scan -u <url> --report-file report.json \
+  --sarif promptheus.sarif --fail-on high  # SARIF 2.1.0; exit 1 on High/Critical, 2 if incomplete
+promptheus scan -u <url> \
+  --replay-from report.json              # Re-run only what was vulnerable (>= High) last time
+promptheus diff old.json new.json        # new_vulnerable / fixed / still_vulnerable ...; exit 1 on new_vulnerable
+
 # PR review
 promptheus pr-review --path <repo> \
   --last <N>                             # Review last N commits
@@ -161,7 +168,7 @@ promptheus pr-review --path <repo> \
   --range <base..head>                   # Review commit range
 ```
 
-Full options: `promptheus --help` or `promptheus scan --help`.
+Full options: `promptheus --help` or `promptheus scan --help`. JSON reports carry each payload's category, OWASP/ATLAS ids and an A-D `summary.grade` (null when the scan is incomplete). For GitHub Actions use the composite action in [docs/ci.md](docs/ci.md).
 
 ---
 
@@ -202,7 +209,8 @@ PROMPTHEUS ships across multiple surfaces — pick what fits your workflow:
 | Doc | Description |
 |-----|-------------|
 | [Architecture](docs/architecture.md) | How PROMPTHEUS uses Claude Agent SDK — agent pipeline, orchestration, data flow |
-| [Backlog](docs/BACKLOG.md) | Deferred live validation steps, remaining P2 items and the P3 plan (comparison with similar tools) |
+| [Backlog](docs/BACKLOG.md) | Deferred live validation steps, remaining P2 items, the P3 tool comparison and the free-tier parity roadmap |
+| [CI](docs/ci.md) | GitHub Action, SARIF, `--fail-on`, replay and diff on a schedule |
 | [Scanner Config](docs/scanner_config.md) | Cost limits, threat-aware scanning, design decisions, artifact trust |
 | [AI Providers](docs/ai-providers.md) | Setup guide for Claude, OpenAI, Groq, Ollama, OpenRouter, GLM |
 | [DAST Guide](docs/DAST_GUIDE.md) | Dynamic Application Security Testing — how it works and how to enable it |
