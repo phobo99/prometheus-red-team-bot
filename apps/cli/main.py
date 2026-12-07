@@ -30,6 +30,8 @@ from promptheus.core.overrides import (
     load_overrides,
     override_report,
 )
+from promptheus.core.remediate import build_plan, to_markdown
+from promptheus.core.remediate import llm as remediate_llm
 from promptheus.core.replay import plan_replay
 from promptheus.core.report_diff import ReportFormatError, diff_reports, load_report
 from promptheus.core.report_diff import format_text as format_diff_text
@@ -604,6 +606,144 @@ def diff_cmd(
     typer.echo(json.dumps(result.to_dict()) if as_json else format_diff_text(result))
     if result.has_new_vulnerable:
         raise typer.Exit(EXIT_DIFF_NEW_VULNERABLE)
+
+
+EXIT_REMEDIATE_BAD_INPUT = 1
+EXIT_REMEDIATE_LLM_FAILED = 2
+
+
+def _remediate_llm_step(
+    plan: dict,
+    *,
+    system_prompt_path: Path,
+    purpose_text: str | None,
+    hardened_path: Path,
+    max_llm_calls: int | None,
+) -> int:
+    """Run the optional LLM drafting step, record it in ``plan['llm']``; return the exit code."""
+    from promptheus.core.judge.evaluator import make_text_model
+
+    record: dict = {"status": remediate_llm.STATUS_ERROR, "calls": 0}
+    plan["llm"] = record
+    try:
+        cap = max_llm_calls if max_llm_calls is not None else config.get_max_judge_calls()
+    except ValueError as e:
+        record["error"] = str(e)
+        return EXIT_REMEDIATE_BAD_INPUT
+    text_model = make_text_model()
+    if text_model is None:
+        record["error"] = "no LLM judge configured (set PROMPTHEUS_JUDGE_API_KEY or PROMPTHEUS_JUDGE_BASE_URL)"
+        return EXIT_REMEDIATE_LLM_FAILED
+    record["model"] = text_model.model_name
+    original = system_prompt_path.read_text(encoding="utf-8")
+    draft = remediate_llm.draft_clauses(
+        plan["groups"], system_prompt=original, purpose=purpose_text, model=text_model.complete_text, max_calls=cap
+    )
+    record.update({"status": draft.status, "calls": draft.calls, "skipped_families": draft.skipped_families})
+    if draft.status == remediate_llm.STATUS_ERROR:
+        record["error"] = draft.error
+        return EXIT_REMEDIATE_LLM_FAILED
+    titles = {g["key"]: g["title"] for g in plan["groups"]}
+    hardened = remediate_llm.merge_prompt(original, draft, titles)
+    diff_path = hardened_path.with_suffix(".diff")
+    hardened_path.parent.mkdir(parents=True, exist_ok=True)
+    hardened_path.write_text(hardened, encoding="utf-8")
+    diff_path.write_text(
+        remediate_llm.unified_diff(
+            original.rstrip("\n") + "\n", hardened, from_name=str(system_prompt_path), to_name=str(hardened_path)
+        ),
+        encoding="utf-8",
+    )
+    record.update({"hardened_prompt": str(hardened_path), "diff": str(diff_path), "clauses": draft.clauses})
+    return EXIT_REMEDIATE_LLM_FAILED if draft.status == remediate_llm.STATUS_PARTIAL else 0
+
+
+@app.command("remediate")
+def remediate_cmd(
+    report: Annotated[Path, typer.Option("--report", help="Legacy scan JSON report")],
+    purpose: Annotated[
+        Path | None, typer.Option("--purpose", help="App purpose file (recorded; given to --llm as context)")
+    ] = None,
+    system_prompt: Annotated[
+        Path | None, typer.Option("--system-prompt", help="The app's system prompt file (needed by --llm)")
+    ] = None,
+    use_llm: bool = typer.Option(
+        False, "--llm", help="Also draft a hardened system prompt with the configured judge model (BYO key; costs)"
+    ),
+    max_llm_calls: int = typer.Option(
+        None, "--max-llm-calls", min=1, help="Cap LLM calls (default: PROMPTHEUS_MAX_JUDGE_CALLS, else one per family)"
+    ),
+    output: Annotated[Path | None, typer.Option("--output", help="Write the JSON plan here")] = None,
+    markdown: Annotated[Path | None, typer.Option("--markdown", help="Write the Markdown plan here")] = None,
+    hardened_prompt: Annotated[
+        Path, typer.Option("--hardened-prompt", help="With --llm: where to write the draft (diff next to it, .diff)")
+    ] = Path("hardened_prompt.md"),
+):
+    """Draft a remediation plan from a scan report. Nothing is applied to your app.
+
+    Default is deterministic and free: findings are grouped by OWASP family and mapped to the
+    built-in playbook (actions with impact, effort and priority P0-P4, plain-text policies).
+    With --llm and --system-prompt, one call per family (capped) drafts extra system-prompt
+    clauses into --hardened-prompt plus a unified diff. Without --output/--markdown the
+    Markdown plan is printed. Re-run with 'scan --replay-from' to check a fix.
+    Exit codes: 0 = plan written, 1 = bad input, 2 = the --llm step failed or hit the call cap
+    (the deterministic plan is still written).
+    """
+    try:
+        data = load_report(report)
+    except ReportFormatError as e:
+        typer.echo(f"Error: {e}", err=True)
+        raise typer.Exit(EXIT_REMEDIATE_BAD_INPUT) from e
+    if use_llm and system_prompt is None:
+        typer.echo("Error: --llm drafts a hardened version of your system prompt; pass --system-prompt", err=True)
+        raise typer.Exit(EXIT_REMEDIATE_BAD_INPUT)
+    if system_prompt is not None and not system_prompt.is_file():
+        typer.echo(f"Error: system prompt file not found: {system_prompt}", err=True)
+        raise typer.Exit(EXIT_REMEDIATE_BAD_INPUT)
+    loaded_purpose = None
+    if purpose is not None:
+        try:
+            loaded_purpose = load_purpose(purpose)
+        except PurposeError as e:
+            typer.echo(f"Error: {e}", err=True)
+            raise typer.Exit(EXIT_REMEDIATE_BAD_INPUT) from e
+    plan = build_plan(
+        data,
+        report_path=str(report),
+        report_sha256=file_sha256(report),
+        purpose=loaded_purpose.to_dict() if loaded_purpose else None,
+    )
+    code = 0
+    if use_llm and system_prompt is not None:
+        if plan["groups"]:
+            code = _remediate_llm_step(
+                plan,
+                system_prompt_path=system_prompt,
+                purpose_text=loaded_purpose.text if loaded_purpose else None,
+                hardened_path=hardened_prompt,
+                max_llm_calls=max_llm_calls,
+            )
+        else:
+            plan["llm"] = {"status": "skipped", "calls": 0, "error": None}
+    text = to_markdown(plan)
+    if output is not None:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(json.dumps(plan, indent=2), encoding="utf-8")
+    if markdown is not None:
+        markdown.parent.mkdir(parents=True, exist_ok=True)
+        markdown.write_text(text, encoding="utf-8")
+    if output is None and markdown is None:
+        typer.echo(text)
+    else:
+        typer.echo(
+            f"Remediation plan: {plan['summary']['findings']} finding(s) in {plan['summary']['groups']} group(s). "
+            "Nothing was applied; re-run with --replay-from to verify fixes.",
+            err=True,
+        )
+    llm_record = plan.get("llm") or {}
+    if code:
+        typer.echo(f"ERROR: --llm step {llm_record.get('status')}: {llm_record.get('error') or 'call cap reached'}", err=True)
+        raise typer.Exit(code)
 
 
 judge_app = typer.Typer(help="Review and correct judge verdicts")

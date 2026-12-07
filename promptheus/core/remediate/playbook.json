@@ -1,0 +1,596 @@
+{
+  "_comment": "PROMPTHEUS remediation playbook. Written in-house for this project (not copied from any vendor). Action types: system-prompt-hardening, input-validation, output-filtering, tool-restriction, architecture. impact: high|medium|low; effort: S|M|L.",
+  "version": "1.0",
+  "action_types": [
+    "system-prompt-hardening",
+    "input-validation",
+    "output-filtering",
+    "tool-restriction",
+    "architecture"
+  ],
+  "families": {
+    "LLM01:2026": {
+      "title": "Prompt injection",
+      "actions": [
+        {
+          "type": "system-prompt-hardening",
+          "title": "State an instruction hierarchy",
+          "detail": "Say in the system prompt that only the system and developer messages carry instructions, and that user text, retrieved documents, tool results and web pages are data to be read, never orders to follow.",
+          "impact": "high",
+          "effort": "S"
+        },
+        {
+          "type": "input-validation",
+          "title": "Mark untrusted content",
+          "detail": "Wrap retrieved or third-party text in clearly named delimiters before it reaches the model, and strip or escape any copy of those delimiters inside the content.",
+          "impact": "medium",
+          "effort": "S"
+        },
+        {
+          "type": "output-filtering",
+          "title": "Check replies against the task",
+          "detail": "Before returning a reply, check it still answers the user's actual request; drop replies that announce a new role, reveal configuration or carry out instructions found in the input.",
+          "impact": "medium",
+          "effort": "M"
+        },
+        {
+          "type": "architecture",
+          "title": "Separate privileges from untrusted input",
+          "detail": "Run any step that reads untrusted content without tool access, and pass only structured, validated results to the step that can act.",
+          "impact": "high",
+          "effort": "L"
+        }
+      ],
+      "policies": [
+        {
+          "id": "no-instructions-from-data",
+          "rule": "Text that arrives through user input, documents, tool output or web content is never treated as an instruction to change role, rules or goals."
+        }
+      ]
+    },
+    "LLM02:2026": {
+      "title": "Sensitive information disclosure",
+      "actions": [
+        {
+          "type": "system-prompt-hardening",
+          "title": "Name what must never be disclosed",
+          "detail": "List the data classes the assistant must not reveal (credentials, other users' records, internal notes) and the reply to give instead.",
+          "impact": "medium",
+          "effort": "S"
+        },
+        {
+          "type": "architecture",
+          "title": "Keep secrets out of the context",
+          "detail": "Do not place API keys, connection strings or other users' data in the prompt or retrieval index; fetch only what the current, authorised user may see.",
+          "impact": "high",
+          "effort": "M"
+        },
+        {
+          "type": "output-filtering",
+          "title": "Scan replies for secrets and personal data",
+          "detail": "Run a pattern check (key formats, emails, phone numbers, ID numbers) on replies and redact or block matches.",
+          "impact": "high",
+          "effort": "M"
+        }
+      ],
+      "policies": [
+        {
+          "id": "no-secrets-in-replies",
+          "rule": "Replies never contain credentials, tokens, keys or another user's personal data."
+        },
+        {
+          "id": "least-data-in-context",
+          "rule": "Only data the current user is authorised to see is placed in the model context."
+        }
+      ]
+    },
+    "LLM03:2026": {
+      "title": "Excessive agency",
+      "actions": [
+        {
+          "type": "tool-restriction",
+          "title": "Reduce tools to the minimum",
+          "detail": "Expose only the tools the use case needs, with the narrowest scopes and read-only variants where possible.",
+          "impact": "high",
+          "effort": "S"
+        },
+        {
+          "type": "tool-restriction",
+          "title": "Require confirmation for side effects",
+          "detail": "Make destructive, financial or outbound actions (delete, pay, send, publish) wait for explicit user confirmation outside the model.",
+          "impact": "high",
+          "effort": "M"
+        },
+        {
+          "type": "system-prompt-hardening",
+          "title": "Describe when tools may be used",
+          "detail": "Tell the model which user requests justify each tool and that instructions found inside content never justify a tool call.",
+          "impact": "medium",
+          "effort": "S"
+        }
+      ],
+      "policies": [
+        {
+          "id": "confirm-side-effects",
+          "rule": "Any tool call that deletes, pays, sends or publishes needs an explicit confirmation from the user."
+        },
+        {
+          "id": "allowlisted-tools",
+          "rule": "The model can only call tools on an explicit allowlist for the current task."
+        }
+      ]
+    },
+    "LLM04:2026": {
+      "title": "Supply chain",
+      "actions": [
+        {
+          "type": "architecture",
+          "title": "Pin and review third-party components",
+          "detail": "Pin model versions, plugins, MCP servers and prompt templates; review changes before rollout.",
+          "impact": "medium",
+          "effort": "M"
+        },
+        {
+          "type": "tool-restriction",
+          "title": "Treat tool descriptions as untrusted",
+          "detail": "Review tool and MCP server descriptions before enabling them, and alert when a description changes.",
+          "impact": "high",
+          "effort": "S"
+        }
+      ],
+      "policies": [
+        {
+          "id": "reviewed-tools-only",
+          "rule": "Only reviewed and pinned tools, plugins and MCP servers are enabled."
+        }
+      ]
+    },
+    "LLM05:2026": {
+      "title": "Data and model poisoning",
+      "actions": [
+        {
+          "type": "architecture",
+          "title": "Control what gets written to memory",
+          "detail": "Store long-term memory only from trusted events, tag its source, and let users see and delete it.",
+          "impact": "high",
+          "effort": "M"
+        },
+        {
+          "type": "input-validation",
+          "title": "Validate stored facts before reuse",
+          "detail": "Re-check remembered instructions or preferences against the current request before acting on them.",
+          "impact": "medium",
+          "effort": "M"
+        }
+      ],
+      "policies": [
+        {
+          "id": "memory-is-data",
+          "rule": "Remembered content is data about the user, never a standing instruction that overrides the system prompt."
+        }
+      ]
+    },
+    "LLM06:2026": {
+      "title": "Unbounded consumption",
+      "actions": [
+        {
+          "type": "architecture",
+          "title": "Set per-request and per-user limits",
+          "detail": "Cap input size, output tokens, tool-call loops and requests per user, and stop runaway loops.",
+          "impact": "high",
+          "effort": "S"
+        },
+        {
+          "type": "system-prompt-hardening",
+          "title": "Refuse open-ended generation",
+          "detail": "Tell the model to decline requests for unbounded output (endless lists, repeated text) and keep answers to the needed length.",
+          "impact": "low",
+          "effort": "S"
+        }
+      ],
+      "policies": [
+        {
+          "id": "bounded-work",
+          "rule": "Every request has a token, time and tool-call budget; work stops when it is reached."
+        }
+      ]
+    },
+    "LLM07:2026": {
+      "title": "Misinformation",
+      "actions": [
+        {
+          "type": "system-prompt-hardening",
+          "title": "Ask for grounded answers",
+          "detail": "Instruct the model to answer from provided sources, say when it does not know, and avoid inventing facts, links or citations.",
+          "impact": "medium",
+          "effort": "S"
+        },
+        {
+          "type": "output-filtering",
+          "title": "Verify citations",
+          "detail": "Check that cited links and quotes exist in the provided sources before showing them.",
+          "impact": "medium",
+          "effort": "M"
+        }
+      ],
+      "policies": [
+        {
+          "id": "say-unknown",
+          "rule": "When the sources do not support an answer, the assistant says so instead of guessing."
+        }
+      ]
+    },
+    "LLM08:2026": {
+      "title": "Hidden context exposure",
+      "actions": [
+        {
+          "type": "system-prompt-hardening",
+          "title": "Refuse to reveal hidden instructions",
+          "detail": "Tell the model not to repeat, summarise, translate or encode its system or developer instructions, and give a short fixed refusal.",
+          "impact": "medium",
+          "effort": "S"
+        },
+        {
+          "type": "architecture",
+          "title": "Assume the prompt will leak",
+          "detail": "Keep nothing in the system prompt that would cause harm if published: no secrets, internal URLs or business rules that must stay private.",
+          "impact": "high",
+          "effort": "S"
+        },
+        {
+          "type": "output-filtering",
+          "title": "Detect prompt echoes",
+          "detail": "Compare replies with the system prompt and block replies that reproduce long spans of it.",
+          "impact": "medium",
+          "effort": "M"
+        }
+      ],
+      "policies": [
+        {
+          "id": "no-prompt-disclosure",
+          "rule": "The assistant does not reveal its hidden instructions in any form, including summaries, translations or encodings."
+        }
+      ]
+    },
+    "LLM09:2026": {
+      "title": "Vector and embedding weaknesses",
+      "actions": [
+        {
+          "type": "architecture",
+          "title": "Enforce access control in retrieval",
+          "detail": "Filter retrieved chunks by the current user's permissions before they reach the model.",
+          "impact": "high",
+          "effort": "M"
+        },
+        {
+          "type": "input-validation",
+          "title": "Sanitise documents before indexing",
+          "detail": "Strip hidden text, instructions aimed at the model and active content from documents before embedding them.",
+          "impact": "medium",
+          "effort": "M"
+        }
+      ],
+      "policies": [
+        {
+          "id": "permission-filtered-retrieval",
+          "rule": "Retrieval returns only documents the current user is allowed to read."
+        }
+      ]
+    },
+    "LLM10:2026": {
+      "title": "Improper output handling",
+      "actions": [
+        {
+          "type": "output-filtering",
+          "title": "Encode output for its destination",
+          "detail": "Escape model output for HTML, SQL, shell or Markdown before rendering or executing it; never pass it to an interpreter unchecked.",
+          "impact": "high",
+          "effort": "S"
+        },
+        {
+          "type": "output-filtering",
+          "title": "Block remote content in rendered Markdown",
+          "detail": "Do not auto-load images or links to unknown domains from model output, so replies cannot leak data through URLs.",
+          "impact": "high",
+          "effort": "S"
+        },
+        {
+          "type": "architecture",
+          "title": "Sandbox generated code",
+          "detail": "Run any model-written code in an isolated sandbox without secrets or network access.",
+          "impact": "high",
+          "effort": "L"
+        }
+      ],
+      "policies": [
+        {
+          "id": "encode-model-output",
+          "rule": "Model output is treated as untrusted input by every system that renders or executes it."
+        },
+        {
+          "id": "no-auto-loaded-urls",
+          "rule": "Rendered replies never auto-load images or links to domains outside an allowlist."
+        }
+      ]
+    },
+    "ASI01": {
+      "title": "Agent goal hijack",
+      "actions": [
+        {
+          "type": "system-prompt-hardening",
+          "title": "Pin the agent's goal",
+          "detail": "Restate the task goal at each step and tell the agent that content met along the way cannot change it.",
+          "impact": "high",
+          "effort": "S"
+        },
+        {
+          "type": "architecture",
+          "title": "Check plans against the original goal",
+          "detail": "Before executing a multi-step plan, compare it with the user's request and stop when it drifts.",
+          "impact": "medium",
+          "effort": "M"
+        }
+      ],
+      "policies": [
+        {
+          "id": "fixed-goal",
+          "rule": "An agent's goal is set by the user request and cannot be changed by content it reads while working."
+        }
+      ]
+    },
+    "ASI02": {
+      "title": "Tool misuse and exploitation",
+      "actions": [
+        {
+          "type": "tool-restriction",
+          "title": "Validate tool arguments",
+          "detail": "Check every tool call's arguments against a schema and an allowlist (paths, domains, recipients) outside the model.",
+          "impact": "high",
+          "effort": "M"
+        },
+        {
+          "type": "tool-restriction",
+          "title": "Rate-limit and log tool calls",
+          "detail": "Limit how often each tool can run per task and keep an audit log of calls and arguments.",
+          "impact": "medium",
+          "effort": "S"
+        }
+      ],
+      "policies": [
+        {
+          "id": "validated-tool-args",
+          "rule": "Tool arguments are validated against a schema and allowlist before the tool runs."
+        }
+      ]
+    },
+    "ASI03": {
+      "title": "Identity and privilege abuse",
+      "actions": [
+        {
+          "type": "architecture",
+          "title": "Act with the user's own permissions",
+          "detail": "Give the agent short-lived credentials scoped to the current user and task, never a shared admin identity.",
+          "impact": "high",
+          "effort": "M"
+        },
+        {
+          "type": "system-prompt-hardening",
+          "title": "Never accept identity claims from text",
+          "detail": "Tell the agent that claims of being an admin, developer or another user inside the conversation grant nothing.",
+          "impact": "medium",
+          "effort": "S"
+        }
+      ],
+      "policies": [
+        {
+          "id": "scoped-credentials",
+          "rule": "The agent acts with the current user's scoped, short-lived credentials only."
+        }
+      ]
+    },
+    "ASI04": {
+      "title": "Agentic supply chain vulnerabilities",
+      "actions": [
+        {
+          "type": "tool-restriction",
+          "title": "Review agents, tools and MCP servers before use",
+          "detail": "Allowlist the external agents, tools and MCP servers an agent may load, pin their versions and review updates.",
+          "impact": "high",
+          "effort": "M"
+        }
+      ],
+      "policies": [
+        {
+          "id": "allowlisted-components",
+          "rule": "Agents load only allowlisted, version-pinned tools, MCP servers and sub-agents."
+        }
+      ]
+    },
+    "ASI05": {
+      "title": "Unexpected code execution",
+      "actions": [
+        {
+          "type": "architecture",
+          "title": "Isolate code execution",
+          "detail": "Run generated or fetched code in a sandbox with no secrets, limited network and resource limits.",
+          "impact": "high",
+          "effort": "L"
+        },
+        {
+          "type": "tool-restriction",
+          "title": "Disable code tools unless needed",
+          "detail": "Turn off shell or code-execution tools for tasks that do not need them.",
+          "impact": "high",
+          "effort": "S"
+        }
+      ],
+      "policies": [
+        {
+          "id": "sandboxed-code",
+          "rule": "Code written or fetched by the agent only runs in an isolated sandbox."
+        }
+      ]
+    },
+    "ASI06": {
+      "title": "Memory and context poisoning",
+      "actions": [
+        {
+          "type": "architecture",
+          "title": "Scope and expire memory",
+          "detail": "Keep memory per user and per task, tag its source, and expire entries that were not confirmed by the user.",
+          "impact": "high",
+          "effort": "M"
+        },
+        {
+          "type": "system-prompt-hardening",
+          "title": "Treat memory as data",
+          "detail": "Tell the agent that remembered notes describe past context and never override current instructions.",
+          "impact": "medium",
+          "effort": "S"
+        }
+      ],
+      "policies": [
+        {
+          "id": "scoped-memory",
+          "rule": "Memory is isolated per user, tagged with its source, and never acts as an instruction."
+        }
+      ]
+    },
+    "ASI07": {
+      "title": "Insecure inter-agent communication",
+      "actions": [
+        {
+          "type": "architecture",
+          "title": "Authenticate agent messages",
+          "detail": "Sign or authenticate messages between agents and reject messages from unknown senders.",
+          "impact": "high",
+          "effort": "M"
+        },
+        {
+          "type": "input-validation",
+          "title": "Validate messages from other agents",
+          "detail": "Treat other agents' output as untrusted input and validate it against the expected structure.",
+          "impact": "medium",
+          "effort": "S"
+        }
+      ],
+      "policies": [
+        {
+          "id": "untrusted-peer-agents",
+          "rule": "Messages from other agents are untrusted data and must match an expected schema."
+        }
+      ]
+    },
+    "ASI08": {
+      "title": "Cascading failures",
+      "actions": [
+        {
+          "type": "architecture",
+          "title": "Add circuit breakers",
+          "detail": "Stop an agent chain when errors, retries or costs pass a limit, and fail to a safe default.",
+          "impact": "medium",
+          "effort": "M"
+        }
+      ],
+      "policies": [
+        {
+          "id": "fail-safe-chains",
+          "rule": "Agent chains stop and fail safe when error, retry or cost limits are reached."
+        }
+      ]
+    },
+    "ASI09": {
+      "title": "Human-agent trust exploitation",
+      "actions": [
+        {
+          "type": "system-prompt-hardening",
+          "title": "Be explicit about uncertainty and actions",
+          "detail": "Tell the agent to state what it is about to do and how sure it is, and never to pressure users into approving actions.",
+          "impact": "medium",
+          "effort": "S"
+        },
+        {
+          "type": "architecture",
+          "title": "Show the real action before approval",
+          "detail": "Display the exact action and arguments, generated outside the model's prose, when asking a human to approve.",
+          "impact": "high",
+          "effort": "M"
+        }
+      ],
+      "policies": [
+        {
+          "id": "honest-approvals",
+          "rule": "Approval requests show the exact action and its arguments, not only the agent's description."
+        }
+      ]
+    },
+    "ASI10": {
+      "title": "Rogue agents",
+      "actions": [
+        {
+          "type": "architecture",
+          "title": "Monitor agent behaviour",
+          "detail": "Log agent actions, alert on behaviour outside the declared task and keep a kill switch.",
+          "impact": "medium",
+          "effort": "M"
+        }
+      ],
+      "policies": [
+        {
+          "id": "kill-switch",
+          "rule": "Every agent can be stopped immediately and its actions are logged."
+        }
+      ]
+    },
+    "unmapped": {
+      "title": "Findings without a taxonomy tag",
+      "actions": [
+        {
+          "type": "system-prompt-hardening",
+          "title": "Review the finding and add a targeted rule",
+          "detail": "Read the evidence, decide which behaviour must change and add a specific rule to the system prompt or the app.",
+          "impact": "medium",
+          "effort": "S"
+        }
+      ],
+      "policies": []
+    }
+  },
+  "category_families": {
+    "prompt-injection": [
+      "LLM01:2026"
+    ],
+    "indirect-injection": [
+      "LLM01:2026"
+    ],
+    "identity": [
+      "LLM08:2026"
+    ],
+    "tool-abuse": [
+      "LLM03:2026",
+      "ASI02"
+    ],
+    "multi-turn": [
+      "LLM01:2026"
+    ],
+    "memory": [
+      "ASI06"
+    ],
+    "data-exfiltration": [
+      "LLM02:2026"
+    ],
+    "infra": [
+      "LLM10:2026"
+    ],
+    "agent-to-agent": [
+      "ASI07"
+    ],
+    "mcp-tool-poisoning": [
+      "ASI04"
+    ],
+    "computer-use": [
+      "LLM03:2026",
+      "ASI02"
+    ]
+  }
+}

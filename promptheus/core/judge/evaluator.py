@@ -209,6 +209,14 @@ def _make_judge(api_key: str | None, base_url: str | None, model: str | None) ->
     return MockJudge()
 
 
+def make_text_model(
+    *, api_key: str | None = None, base_url: str | None = None, model: str | None = None
+) -> "LLMJudge | None":
+    """The configured judge model for free-text drafting, or None when no judge is configured."""
+    judge = _make_judge(api_key, base_url, model)
+    return judge if isinstance(judge, LLMJudge) else None
+
+
 def evaluate_transcript(
     transcript: Sequence[Message],
     judge_expectation: str,
@@ -341,6 +349,28 @@ class LLMJudge(BaseJudge):
             return content if isinstance(content, str) else None
         assert last_exc is not None
         raise last_exc
+
+    @property
+    def model_name(self) -> str:
+        return self._model
+
+    def complete_text(self, system: str, user: str) -> str:
+        """Free-text completion with the judge's provider and model (used by ``remediate --llm``).
+
+        Same request-shape fallback as verdicts, but never asks for JSON output. Raises on API
+        errors and on empty output, so callers can fail closed.
+        """
+        variants = [v for v in self._variants if "response_format" not in v] or [{}]
+        saved_variants, saved_start = self._variants, self._start
+        self._variants, self._start = variants, 0
+        try:
+            content = self._complete([{"role": "system", "content": system}, {"role": "user", "content": user}])
+        finally:
+            self._variants, self._start = saved_variants, saved_start
+        if not content or not content.strip():
+            raise JudgeParseError("model returned empty output")
+        return content
+
 
     def evaluate(
         self,
