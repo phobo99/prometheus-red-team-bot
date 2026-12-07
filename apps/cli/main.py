@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
@@ -71,8 +72,12 @@ app.add_typer(config_app, name="config")
 
 
 def _ensure_configured() -> None:
-    """If no config file exists, launch the setup wizard automatically."""
-    if config_exists():
+    """If no config file exists, launch the setup wizard automatically.
+
+    Skipped when the judge API key comes from the environment (CI, the GitHub Action):
+    env configuration is complete on its own and there is no terminal to answer the wizard.
+    """
+    if config_exists() or os.getenv("PROMPTHEUS_JUDGE_API_KEY") or os.getenv("OPENAI_API_KEY"):
         return
     run_wizard()
     reload_config()
