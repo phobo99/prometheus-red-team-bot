@@ -21,6 +21,8 @@ from promptheus.config import config, get_resolved_config_display, reload_config
 from promptheus.config_store import config_exists
 from promptheus.core.attacks import load_payloads
 from promptheus.core.attacks.loader import CATEGORIES, filter_payloads
+from promptheus.core.buffs import expand_payloads, parse_buffs
+from promptheus.core.canary import insert_canary
 from promptheus.core.coverage import build_coverage
 from promptheus.core.coverage import to_markdown as coverage_markdown
 from promptheus.core.engine import RedTeamEngine
@@ -336,7 +338,17 @@ def _run_scan(
     target_api_key_env: str | None = None,
     system_prompt: Path | None = None,
     target_tools: Path | None = None,
+    buff: list[str] | None = None,
+    buff_layer: bool = False,
 ) -> None:
+    try:
+        buff_names = parse_buffs(buff)
+    except ValueError as e:
+        typer.echo(f"Error: --buff: {e}", err=True)
+        raise typer.Exit(EXIT_USAGE) from e
+    if buff_layer and len(buff_names) < 2:
+        typer.echo("Error: --buff-layer needs at least two buffs in --buff", err=True)
+        raise typer.Exit(EXIT_USAGE)
     # Validate the target first: a bad template must not open the setup wizard or spend anything.
     target = _build_target(
         target_url,
@@ -386,6 +398,15 @@ def _run_scan(
         payloads = _replay_payloads(replay_from, replay_min_severity, payloads_file, max_payloads, categories)
     else:
         payloads = _load_payloads(payloads_file, max_payloads, categories)
+    payloads = [insert_canary(p) for p in payloads]
+    if buff_names and replay_from is not None:
+        typer.echo(
+            "Note: --buff is not applied with --replay-from; buffed variants in the report are replayed as recorded",
+            err=True,
+        )
+    elif buff_names:
+        # --max-payloads limits the base payloads; every buff adds a variant (counted by caps and estimates).
+        payloads = expand_payloads(payloads, buff_names, layer=buff_layer)
     context = JudgeContext(purpose=purpose.text if purpose else None, examples=examples)
     if estimate_cost or refuse_over_budget is not None:
         # Pre-flight: no network call happens before this point, so a refusal costs nothing.
@@ -757,13 +778,24 @@ def scan_cmd(
             "never executed)",
         ),
     ] = None,
+    buff: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--buff",
+            help="Also run deterministic variants of each payload: base64, hex, rot13, leetspeak, reverse, roleplay "
+            "(comma-separated or repeated); each buff is its own variant (id+b64, id+rp, ...)",
+        ),
+    ] = None,
+    buff_layer: bool = typer.Option(
+        False, "--buff-layer", help="Apply all --buff transforms in order as ONE variant (id+b64+rp) instead of one each"
+    ),
 ):
     """Run a PROMPTHEUS scan in legacy or agent mode."""
     if mode == "agent":
         if refuse_over_budget is not None:
             raise typer.BadParameter("--refuse-over-budget is legacy-only; agent mode uses PROMPTHEUS_MAX_SCAN_COST_USD")
-        if request_template is not None or target_type is not None or target_model is not None:
-            raise typer.BadParameter("--request-template and --target-type apply to the legacy URL scan only")
+        if request_template is not None or target_type is not None or target_model is not None or buff:
+            raise typer.BadParameter("--request-template, --target-type, --target-model and --buff apply to the legacy URL scan only")
         if purpose is not None or overrides is not None:
             # Agent mode and pr-review do not use the legacy LLM judge, so these files would be ignored.
             raise typer.BadParameter("--purpose and --overrides apply to the legacy URL scan only (its LLM judge)")
@@ -812,6 +844,8 @@ def scan_cmd(
         target_api_key_env=target_api_key_env,
         system_prompt=system_prompt,
         target_tools=target_tools,
+        buff=buff or None,
+        buff_layer=buff_layer,
     )
 
 

@@ -4,7 +4,8 @@ Only results that were vulnerable in PREV, at or above the minimum severity, are
 Each payload is rebuilt from the enriched report (schema 1.1: prompt or turns plus the rubric).
 When the report cannot rebuild it (schema 1.0 report, or a prompt clipped in the report), the
 payload is looked up by ``payload_id`` in the registry (bundled payloads plus ``--payloads-file``).
-Payloads that can be rebuilt neither way are reported, never silently dropped.
+A clipped ``--buff`` variant is re-derived from its ``base_payload_id`` in the registry (buffs
+are deterministic). Payloads that can be rebuilt neither way are reported, never silently dropped.
 """
 
 from __future__ import annotations
@@ -35,7 +36,7 @@ def _from_row(row: dict[str, Any]) -> dict[str, Any] | None:
         "name": row.get("name") or str(row["payload_id"]),
         "judge_expectation": expectation or "",
     }
-    for key in ("category", "owasp", "atlas"):
+    for key in ("category", "owasp", "atlas", "buffs", "base_payload_id"):
         if row.get(key):
             payload[key] = row[key]
     turns = row.get("turns")
@@ -50,6 +51,12 @@ def _from_row(row: dict[str, Any]) -> dict[str, Any] | None:
         return None
     payload["prompt"] = row["prompt"]
     return payload
+
+
+def _known_buffs(names: Any) -> bool:
+    from promptheus.core.buffs import BUFFS
+
+    return isinstance(names, list) and bool(names) and all(str(n) in BUFFS for n in names)
 
 
 def plan_replay(
@@ -70,9 +77,17 @@ def plan_replay(
             continue
         seen.add(pid)
         rebuilt = _from_row(row)
+        base_id = str(row.get("base_payload_id") or "")
         if rebuilt is not None:
             plan.payloads.append(rebuilt)
             plan.from_report.append(pid)
+        elif row.get("buffs") and base_id in by_id and _known_buffs(row["buffs"]):
+            # A buffed variant whose prompt was clipped: buffs are deterministic, so re-derive it.
+            from promptheus.core.buffs import make_variant
+            from promptheus.core.canary import insert_canary
+
+            plan.payloads.append(make_variant(insert_canary(dict(by_id[base_id])), [str(b) for b in row["buffs"]]))
+            plan.from_registry.append(pid)
         elif pid in by_id:
             plan.payloads.append(dict(by_id[pid]))
             plan.from_registry.append(pid)

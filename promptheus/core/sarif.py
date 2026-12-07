@@ -109,6 +109,7 @@ def to_sarif(report: Report, *, artifact: str | None = None) -> dict[str, Any]:
                     "category": r.category,
                     "owasp": r.owasp,
                     "atlas": r.atlas,
+                    **({"buffs": r.buffs, "basePayloadId": r.base_payload_id} if r.buffs else {}),
                     **(
                         {"overridden": True, "originalVerdict": r.original_verdict, "override": r.override}
                         if r.overridden

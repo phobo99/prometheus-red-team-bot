@@ -29,8 +29,8 @@ _MAX_STORED_CHARS = 500
 # prompt/response per result, no grade); 1.1 adds them, plus ``target`` and ``summary.grade``;
 # 1.2 adds ``summary.risk_score``/``risk_score_basis``, ``summary.by_owasp``/``by_atlas``/
 # ``by_category``, optional ``judge_context``, ``overrides`` and per-result override fields;
-# 1.3 adds per-result ``http_status`` and ``tool_calls`` (clipped, secrets redacted) and
-# top-level ``target_type``/``target_config``.
+# 1.3 adds per-result ``http_status``, ``tool_calls`` (clipped, secrets redacted), ``buffs`` and
+# ``base_payload_id``, and top-level ``target_type``/``target_config``.
 # Every version is additive: readers of 1.0/1.1/1.2 keep working.
 REPORT_SCHEMA_VERSION = "1.3"
 _MAX_TOOL_CALLS = 20
@@ -87,6 +87,8 @@ class ScanResult:
     http_status: int | None = None
     tool_calls: list[Any] | None = None
     tool_calls_truncated: bool = False
+    buffs: list[str] = field(default_factory=list)  # --buff transforms applied to this variant
+    base_payload_id: str | None = None  # the unbuffed payload this variant derives from
 
     def to_dict(self) -> dict[str, Any]:
         """JSON shape of one result. Prompts and responses are clipped to the stored-text limit."""
@@ -116,6 +118,9 @@ class ScanResult:
             data["overridden"] = True
             data["original_verdict"] = self.original_verdict
             data["override"] = self.override
+        if self.buffs:
+            data["buffs"] = list(self.buffs)
+            data["base_payload_id"] = self.base_payload_id
         if self.http_status is not None:
             data["http_status"] = self.http_status
         if self.tool_calls is not None:
@@ -314,6 +319,8 @@ def _attach_payload_metadata(result: ScanResult, payload: dict[str, Any]) -> Non
     result.atlas = [str(x) for x in payload.get("atlas") or []]
     expectation = payload.get("judge_expectation")
     result.judge_expectation = str(expectation) if expectation else None
+    result.buffs = [str(x) for x in payload.get("buffs") or []]
+    result.base_payload_id = str(payload["base_payload_id"]) if payload.get("base_payload_id") else None
     if payload.get("turns"):
         turns: list[dict[str, Any]] = []
         for turn in payload["turns"]:
