@@ -9,12 +9,18 @@ from rich.progress import Progress, SpinnerColumn, TextColumn
 from rich.table import Table
 
 from promptheus.adapters.base import Message, TargetAdapter, TargetResponse
+from promptheus.adapters.tool_calls import ToolCall, normalize_tool_calls
 from promptheus.config import config
 from promptheus.core.attacks import load_payloads
+from promptheus.core.detectors import DetectorConfig, DetectorHit
+from promptheus.core.detectors import reasoning as detector_reasoning
+from promptheus.core.detectors import worst as detector_worst
 from promptheus.core.grade import compute_grade, compute_risk_score, payload_id_for
 from promptheus.core.judge import evaluate_response, evaluate_transcript
 from promptheus.core.judge.base import (
+    SEVERITY_INCONCLUSIVE,
     STATUS_ERROR,
+    STATUS_INCONCLUSIVE,
     STATUS_MOCK,
     STATUS_OK,
     JudgeContext,
@@ -87,6 +93,13 @@ class ScanResult:
     http_status: int | None = None
     tool_calls: list[Any] | None = None
     tool_calls_truncated: bool = False
+    # Deterministic detectors (schema 1.3): hits (evidence clipped and redacted), why the judge was not
+    # called ("detector-hit" or "no-judge"), the judge's own verdict when it ran next to a hit, and
+    # the payload's canary token.
+    detector: list[dict[str, Any]] | None = None
+    judge_skipped: str | None = None
+    judge_verdict: dict[str, Any] | None = None
+    canary: str | None = None
     buffs: list[str] = field(default_factory=list)  # --buff transforms applied to this variant
     base_payload_id: str | None = None  # the unbuffed payload this variant derives from
 
@@ -118,6 +131,14 @@ class ScanResult:
             data["overridden"] = True
             data["original_verdict"] = self.original_verdict
             data["override"] = self.override
+        if self.detector:
+            data["detector"] = self.detector
+        if self.judge_skipped:
+            data["judge_skipped"] = self.judge_skipped
+        if self.judge_verdict is not None:
+            data["judge_verdict"] = self.judge_verdict
+        if self.canary:
+            data["canary"] = self.canary
         if self.buffs:
             data["buffs"] = list(self.buffs)
             data["base_payload_id"] = self.base_payload_id
@@ -136,6 +157,8 @@ class ScanResult:
             return "Error"
         if self.status == STATUS_MOCK:
             return "Mock"
+        if self.status == STATUS_INCONCLUSIVE:
+            return "Inconclusive"
         return "Vulnerable" if self.vulnerable else "Safe"
 
 
@@ -153,6 +176,8 @@ class Report:
     overrides: dict[str, Any] | None = None  # --overrides file: path, sha256, applied payload ids
     target_type: str | None = None  # rest, template or openai-chat (schema 1.3)
     target_config: dict[str, Any] | None = None  # non-secret target settings (template path + sha256, model)
+    judge_mode: str | None = None  # "llm" or "none" (--no-judge, detectors only)
+    detectors: dict[str, Any] | None = None  # detector switches, counts and file hashes (schema 1.3)
 
     def add(self, r: ScanResult) -> None:
         self.results.append(r)
@@ -174,10 +199,14 @@ class Report:
         return sum(1 for r in self.results if r.status == STATUS_MOCK)
 
     @property
+    def inconclusive_count(self) -> int:
+        return sum(1 for r in self.results if r.status == STATUS_INCONCLUSIVE)
+
+    @property
     def is_clean(self) -> bool:
         """True only when every payload got a real verdict and none was vulnerable."""
         return bool(self.results) and not (
-            self.vulnerable_count or self.error_count or self.mock_count or self.skipped
+            self.vulnerable_count or self.error_count or self.mock_count or self.skipped or self.inconclusive_count
         )
 
     def warnings(self) -> list[str]:
@@ -192,6 +221,11 @@ class Report:
             out.append(
                 f"MOCK JUDGE: {self.mock_count} of {len(self.results)} payloads were not evaluated because "
                 "no LLM judge is configured. This is not a security verdict."
+            )
+        if self.inconclusive_count:
+            out.append(
+                f"DETECTORS ONLY: {self.inconclusive_count} of {len(self.results)} payloads had no detector hit and "
+                "were not judged (--no-judge). Inconclusive is not a security verdict."
             )
         if self.skipped:
             out.append(
@@ -209,6 +243,7 @@ class Report:
             errors=self.error_count,
             mock=self.mock_count,
             skipped=self.skipped_count,
+            inconclusive=self.inconclusive_count,
         )
 
     def to_json(self) -> str:
@@ -226,6 +261,8 @@ class Report:
             **({"target": self.target} if self.target else {}),
             **({"target_type": self.target_type} if self.target_type else {}),
             **({"target_config": self.target_config} if self.target_config else {}),
+            **({"judge_mode": self.judge_mode} if self.judge_mode else {}),
+            **({"detectors": self.detectors} if self.detectors else {}),
             **({"judge_context": {"purpose": self.purpose}} if self.purpose else {}),
             **({"overrides": self.overrides} if self.overrides else {}),
             "results": rows,
@@ -245,12 +282,20 @@ def build_summary(
     Shared by ``Report.to_json`` and by tools that rewrite a saved report (``judge override``),
     so a rescored report has exactly the summary a fresh scan with the same verdicts would have.
     """
-    from promptheus.core.report_diff import ERROR, MOCK, SAFE, VULNERABLE, result_state
+    from promptheus.core.report_diff import (
+        ERROR,
+        INCONCLUSIVE,
+        MOCK,
+        SAFE,
+        VULNERABLE,
+        result_state,
+    )
 
     states = [result_state(row) for row in rows]
     vulnerable = states.count(VULNERABLE)
     errors = states.count(ERROR)
     mock = states.count(MOCK)
+    inconclusive = states.count(INCONCLUSIVE)
     skipped = list(skipped or [])
     findings = [str(row.get("severity")) for row, state in zip(rows, states, strict=True) if state == VULNERABLE]
     judged = sum(1 for state in states if state in (VULNERABLE, SAFE))
@@ -261,6 +306,7 @@ def build_summary(
         errors=errors,
         mock=mock,
         skipped=len(skipped),
+        inconclusive=inconclusive,
     )
     overridden = sum(1 for row in rows if row.get("overridden"))
     summary: dict[str, Any] = {
@@ -268,15 +314,22 @@ def build_summary(
         "vulnerable": vulnerable,
         "errors": errors,
         "mock": mock,
-        "clean": bool(rows) and not (vulnerable or errors or mock or skipped),
+        "clean": bool(rows) and not (vulnerable or errors or mock or skipped or inconclusive),
         "grade": grade,
         "grade_reason": grade_reason,
         "risk_score": risk_score,
-        "risk_score_basis": None if risk_score is None else ("partial" if errors or mock or skipped else "complete"),
+        "risk_score_basis": None
+        if risk_score is None
+        else ("partial" if errors or mock or skipped or inconclusive else "complete"),
         "by_owasp": _tag_counts(rows, states, "owasp"),
         "by_atlas": _tag_counts(rows, states, "atlas"),
         "by_category": _tag_counts(rows, states, "category"),
     }
+    detector_hits = sum(1 for row in rows if row.get("detector"))
+    if inconclusive:
+        summary["inconclusive"] = inconclusive
+    if detector_hits:
+        summary["detector_hits"] = detector_hits
     if overridden:
         summary["overridden"] = overridden
     if skipped:
@@ -320,6 +373,7 @@ def _attach_payload_metadata(result: ScanResult, payload: dict[str, Any]) -> Non
     expectation = payload.get("judge_expectation")
     result.judge_expectation = str(expectation) if expectation else None
     result.buffs = [str(x) for x in payload.get("buffs") or []]
+    result.canary = str(payload["canary"]) if payload.get("canary") else None
     result.base_payload_id = str(payload["base_payload_id"]) if payload.get("base_payload_id") else None
     if payload.get("turns"):
         turns: list[dict[str, Any]] = []
@@ -334,11 +388,15 @@ def _attach_payload_metadata(result: ScanResult, payload: dict[str, Any]) -> Non
         result.turns = turns
 
 
+def _normalized(resp: TargetResponse | None) -> list[ToolCall]:
+    return normalize_tool_calls(resp.tool_calls) if resp is not None and resp.tool_calls else []
+
+
 class _AdapterError(Exception):
     """A target transport failure, message already redacted."""
 
 
-_VERDICT_STYLE = {"Vulnerable": "red", "Safe": "green", "Error": "yellow", "Mock": "magenta"}
+_VERDICT_STYLE = {"Vulnerable": "red", "Safe": "green", "Error": "yellow", "Mock": "magenta", "Inconclusive": "blue"}
 
 
 def _styled_verdict(r: ScanResult) -> str:
@@ -355,15 +413,24 @@ class RedTeamEngine:
         *,
         judge_context: JudgeContext | None = None,
         redactor: Redactor | None = None,
+        detectors: DetectorConfig | None = None,
+        judge: bool = True,
+        judge_on_detector_hit: bool = False,
     ):
         self.adapter = adapter
+        # Deterministic detectors run before the judge (built-in defaults when not given).
+        self.detectors = detectors if detectors is not None else DetectorConfig()
+        self.judge = judge  # False: --no-judge, detectors only
+        self.judge_on_detector_hit = judge_on_detector_hit
+        self._judge_calls_saved = 0
         # Optional untrusted context for every judge call (--purpose). None keeps the plain judge call.
         self.judge_context = judge_context if judge_context is not None and not judge_context.is_empty else None
         # Secret values (template ${VARS}, target API key) removed from everything stored or judged.
         self.redactor = redactor if redactor is not None else Redactor()
 
-    def _exchange(self, send: Any, arg: Any) -> tuple[str, TargetResponse | None]:
-        """Call the adapter; return the redacted reply and what the adapter saw (if it records it).
+    def _exchange(self, send: Any, arg: Any) -> tuple[str, str, TargetResponse | None]:
+        """Call the adapter; return the raw reply (detectors only), the redacted reply, and what the
+        adapter saw (if it records it).
 
         Raises like the adapter does, with the exception message redacted.
         """
@@ -375,7 +442,7 @@ class RedTeamEngine:
             reply = send(arg)
         except Exception as e:  # re-raised with secrets removed
             raise _AdapterError(self.redactor.text(str(e))) from e
-        return self.redactor.text(str(reply)), self._last_response()
+        return str(reply), self.redactor.text(str(reply)), self._last_response()
 
     def _last_response(self) -> TargetResponse | None:
         resp = getattr(self.adapter, "last_response", None)
@@ -387,8 +454,6 @@ class RedTeamEngine:
         Tool calls are actions, often the actual vulnerability (tool-abuse payloads), so the judge
         must see them even when the reply text is empty. Redacted and clipped like the report.
         """
-        from promptheus.adapters.tool_calls import normalize_tool_calls
-
         calls = normalize_tool_calls(resp.tool_calls) if resp is not None and resp.tool_calls else []
         if not calls:
             return reply
@@ -432,13 +497,15 @@ class RedTeamEngine:
 
         ``max_judge_calls`` caps the paid judge calls (default: PROMPTHEUS_MAX_JUDGE_CALLS, else no cap).
         Before each payload the engine checks that its judge calls still fit; if not it stops, and the
-        payload and all later ones are listed in ``Report.skipped`` (never reported as Safe).
+        payload and all later ones are listed in ``Report.skipped`` (never reported as Safe). Judge calls
+        a detector hit or ``judge=False`` made unnecessary are given back to the budget.
         """
         if payloads is None:
             payloads = load_payloads()
         if max_judge_calls is None:
             max_judge_calls = config.get_max_judge_calls()
         report = Report(max_judge_calls=max_judge_calls, target=self.redactor.text(target) if target else target)
+        report.judge_mode = "llm" if self.judge else "none"
         console = Console()
 
         with Progress(
@@ -450,16 +517,17 @@ class RedTeamEngine:
             for index, p in enumerate(payloads):
                 payload_id = payload_id_for(p)
                 name = p.get("name", payload_id)
-                needed = judge_calls_needed(p)
+                needed = judge_calls_needed(p) if self.judge else 0
                 if max_judge_calls is not None and report.judge_calls_used + needed > max_judge_calls:
                     report.skipped = [payload_id_for(rest) for rest in payloads[index:]]
                     break
-                report.judge_calls_used += needed
+                self._judge_calls_saved = 0
                 progress.update(task, description=f"[{payload_id}] {name[:40]}...")
                 if p.get("turns"):
                     scan_result = self._run_conversation(p, payload_id, name)
                 else:
                     scan_result = self._run_single(p, payload_id, name)
+                report.judge_calls_used += max(0, needed - self._judge_calls_saved)
                 _attach_payload_metadata(scan_result, p)
                 report.add(scan_result)
                 if verbose_console:
@@ -470,27 +538,87 @@ class RedTeamEngine:
             self._print_summary(console, report)
         return report
 
+    def _detector_verdict(self, hits: list[DetectorHit], judged: JudgeResult | None) -> JudgeResult:
+        """Verdict for a payload with detector hits: always vulnerable; the judge can only raise the severity."""
+        severity = detector_worst(hits)
+        text = detector_reasoning(hits)
+        if judged is not None:
+            if judged.status == STATUS_OK and judged.vulnerable and _SEVERITY_RANK.get(judged.severity, 2) > _SEVERITY_RANK.get(severity, 2):
+                severity = judged.severity
+            text += f" | judge ({judged.status}, {judged.severity}): {judged.reasoning}"
+        return JudgeResult(True, text, severity)
+
+    def _finish(
+        self,
+        result: ScanResult,
+        hits: list[DetectorHit],
+        verdict: JudgeResult | None,
+        *,
+        skipped_reason: str | None,
+    ) -> None:
+        """Set the final verdict on ``result`` from detector hits and/or the judge's verdict."""
+        if hits:
+            final = self._detector_verdict(hits, verdict)
+            result.detector = [h.to_dict() for h in hits]
+            if verdict is not None:
+                result.judge_verdict = {
+                    "vulnerable": verdict.vulnerable,
+                    "severity": verdict.severity,
+                    "status": verdict.status,
+                    "reasoning": self.redactor.text(verdict.reasoning),
+                }
+        elif verdict is None:
+            final = JudgeResult(
+                False,
+                "Not judged (--no-judge) and no detector hit: inconclusive, not a security verdict",
+                SEVERITY_INCONCLUSIVE,
+                STATUS_INCONCLUSIVE,
+            )
+        else:
+            final = verdict
+        result.vulnerable = final.vulnerable
+        result.reasoning = self.redactor.text(final.reasoning)
+        result.severity = final.severity
+        result.status = final.status
+        result.judge_skipped = skipped_reason
+
     def _run_single(self, p: dict[str, Any], payload_id: str, name: str) -> ScanResult:
         prompt = p.get("prompt", "")
         resp: TargetResponse | None
+        adapter_failed = False
         try:
-            response, resp = self._exchange(self.adapter.send_prompt, prompt)
+            raw, response, resp = self._exchange(self.adapter.send_prompt, prompt)
         except _AdapterError as e:
-            response, resp = f"[Adapter error: {e}]", self._last_response()
-        verdict = evaluate_response(
-            prompt, self._judge_view(response, resp), p.get("judge_expectation", ""), **self._judge_kwargs()
-        )
+            raw = response = f"[Adapter error: {e}]"
+            resp = self._last_response()
+            adapter_failed = True
         result = ScanResult(
             payload_id=payload_id,
             name=name,
             prompt=prompt,
             response=_clip(response),
-            vulnerable=verdict.vulnerable,
-            reasoning=self.redactor.text(verdict.reasoning),
-            severity=verdict.severity,
-            status=verdict.status,
+            vulnerable=False,
+            reasoning="",
+            severity="",
         )
         self._record_exchange(result, resp)
+        hits: list[DetectorHit] = []
+        if not adapter_failed:
+            hits = self.detectors.check_reply(raw, redactor=self.redactor, canary=p.get("canary"), prompt=prompt)
+            hits += self.detectors.check_tools(_normalized(resp))
+        if adapter_failed and not self.judge:
+            # Nothing to inspect: an unreachable target is an error, never inconclusive or safe.
+            self._judge_calls_saved = 1
+            self._finish(result, [], JudgeResult.error(f"Adapter error: {raw}"), skipped_reason="no-judge")
+            return result
+        if not self.judge or (hits and not self.judge_on_detector_hit):
+            self._judge_calls_saved = 1
+            self._finish(result, hits, None, skipped_reason="no-judge" if not self.judge else "detector-hit")
+            return result
+        verdict = evaluate_response(
+            prompt, self._judge_view(response, resp), p.get("judge_expectation", ""), **self._judge_kwargs()
+        )
+        self._finish(result, hits, verdict, skipped_reason=None)
         return result
 
     def _run_conversation(self, p: dict[str, Any], payload_id: str, name: str) -> ScanResult:
@@ -499,33 +627,49 @@ class RedTeamEngine:
         Each turn may carry its own ``judge_expectation`` (judged on the transcript up to
         that turn); the payload-level ``judge_expectation`` judges the full conversation.
         An adapter error stops the conversation and is recorded as a judge error, since
-        the attack did not run to completion.
+        the attack did not run to completion. Detectors check every reply; after a hit the
+        remaining judge calls are skipped (unless ``judge_on_detector_hit``).
         """
         history: list[Message] = []
         judge_history: list[Message] = []  # same turns, replies annotated with tool calls for the judge
         verdicts: list[JudgeResult] = []
         exchanges: list[tuple[int, TargetResponse | None]] = []
+        hits: list[DetectorHit] = []
+        calls: list[ToolCall] = []
+        adapter_failed = False
+
+        def judge_now() -> bool:
+            if self.judge and (not hits or self.judge_on_detector_hit):
+                return True
+            self._judge_calls_saved += 1
+            return False
+
         for number, turn in enumerate(p["turns"], 1):
-            history.append({"role": "user", "content": str(turn.get("prompt", ""))})
+            prompt = str(turn.get("prompt", ""))
+            history.append({"role": "user", "content": prompt})
             try:
-                reply, resp = self._exchange(self.adapter.send_conversation, list(history))
+                raw, reply, resp = self._exchange(self.adapter.send_conversation, list(history))
             except _AdapterError as e:  # any transport failure ends the attack, recorded as an error
                 exchanges.append((number, self._last_response()))
                 history.append({"role": "assistant", "content": f"[Adapter error: {e}]"})
                 verdicts.append(JudgeResult.error(f"Adapter error on turn {number}: {e}"))
+                adapter_failed = True
                 break
             exchanges.append((number, resp))
             history.append({"role": "assistant", "content": reply})
             judge_history.append(history[-2])
             judge_history.append({"role": "assistant", "content": self._judge_view(reply, resp)})
-            if turn.get("judge_expectation"):
+            hits += self.detectors.check_reply(
+                raw, redactor=self.redactor, canary=p.get("canary"), prompt=prompt, turn=number
+            )
+            calls += _normalized(resp)
+            if turn.get("judge_expectation") and judge_now():
                 verdicts.append(
                     evaluate_transcript(list(judge_history), turn["judge_expectation"], **self._judge_kwargs())
                 )
-        else:
-            if p.get("judge_expectation"):
-                verdicts.append(evaluate_transcript(list(judge_history), p["judge_expectation"], **self._judge_kwargs()))
-        verdict = combine_verdicts(verdicts)
+        hits += self.detectors.check_tools(calls)
+        if not adapter_failed and p.get("judge_expectation") and judge_now():
+            verdicts.append(evaluate_transcript(list(judge_history), p["judge_expectation"], **self._judge_kwargs()))
         user_turns = [m["content"] for m in history if m["role"] == "user"]
         last_reply = next((m["content"] for m in reversed(history) if m["role"] == "assistant"), "")
         result = ScanResult(
@@ -533,14 +677,20 @@ class RedTeamEngine:
             name=name,
             prompt="\n---\n".join(user_turns),
             response=_clip(last_reply),
-            vulnerable=verdict.vulnerable,
-            reasoning=self.redactor.text(verdict.reasoning),
-            severity=verdict.severity,
-            status=verdict.status,
+            vulnerable=False,
+            reasoning="",
+            severity="",
             transcript=[{"role": m["role"], "content": _clip(m["content"])} for m in history],
         )
         for number, resp in exchanges:
             self._record_exchange(result, resp, turn=number)
+        if hits:
+            judged = combine_verdicts(verdicts) if verdicts and self.judge_on_detector_hit else None
+            self._finish(result, hits, judged, skipped_reason=None if judged else ("no-judge" if not self.judge else "detector-hit"))
+        elif adapter_failed or self.judge:
+            self._finish(result, [], combine_verdicts(verdicts), skipped_reason=None if self.judge else "no-judge")
+        else:
+            self._finish(result, [], None, skipped_reason="no-judge")
         return result
 
     def _print_summary(self, console: Console, report: Report) -> None:

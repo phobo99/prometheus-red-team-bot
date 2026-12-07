@@ -9,6 +9,7 @@ import pytest
 
 from promptheus.adapters.base import Message, TargetAdapter, TargetResponse
 from promptheus.adapters.rest import RestAPITarget
+from promptheus.core.detectors import DetectorConfig
 from promptheus.core.engine import REPORT_SCHEMA_VERSION, RedTeamEngine
 from promptheus.core.judge.base import JudgeResult
 from promptheus.core.redact import Redactor, clip_obj
@@ -43,7 +44,9 @@ class RecordingTarget(TargetAdapter):
 def _engine(target: TargetAdapter) -> RedTeamEngine:
     redactor = Redactor()
     redactor.add("API_KEY", SECRET)
-    return RedTeamEngine(target, redactor=redactor)
+    # Detectors off: these tests are about what the judge and the report see (the echoed key
+    # would otherwise be a detector hit that skips the judge; see test_detectors.py).
+    return RedTeamEngine(target, redactor=redactor, detectors=DetectorConfig(enabled=False))
 
 
 @pytest.fixture

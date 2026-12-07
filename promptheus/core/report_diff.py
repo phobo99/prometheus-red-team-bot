@@ -6,7 +6,8 @@ Each payload is matched by ``payload_id`` and put in exactly one bucket:
 * ``still_vulnerable``: vulnerable in both (severity change is reported, not a new bucket).
 * ``fixed``: vulnerable in OLD, a real Safe verdict in NEW.
 * ``new_safe``: a real Safe verdict in NEW and not vulnerable in OLD (safe, absent, error, skipped).
-* ``skipped_or_error``: no real verdict in NEW (judge error, mock, skipped by the cap, or missing).
+* ``skipped_or_error``: no real verdict in NEW (judge error, mock, inconclusive ``--no-judge``
+  result, skipped by the cap, or missing).
 
 Works on schema 1.0 reports (before ``schema_version`` existed) and 1.1.
 """
@@ -25,6 +26,7 @@ VULNERABLE = "vulnerable"
 SAFE = "safe"
 ERROR = "error"
 MOCK = "mock"
+INCONCLUSIVE = "inconclusive"  # scan --no-judge without a detector hit
 SKIPPED = "skipped"
 ABSENT = "absent"
 
@@ -86,6 +88,8 @@ def result_state(row: dict[str, Any]) -> str:
         return ERROR
     if status == "mock":
         return MOCK
+    if status == "inconclusive":
+        return INCONCLUSIVE
     if status != "ok":
         return ERROR
     return VULNERABLE if row.get("vulnerable") else SAFE

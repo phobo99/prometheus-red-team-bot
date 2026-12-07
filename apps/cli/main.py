@@ -25,6 +25,12 @@ from promptheus.core.buffs import expand_payloads, parse_buffs
 from promptheus.core.canary import insert_canary
 from promptheus.core.coverage import build_coverage
 from promptheus.core.coverage import to_markdown as coverage_markdown
+from promptheus.core.detectors import (
+    DetectorConfig,
+    DetectorConfigError,
+    apply_file,
+    load_leak_patterns,
+)
 from promptheus.core.engine import RedTeamEngine
 from promptheus.core.grade import threshold_rank
 from promptheus.core.judge.base import JudgeContext
@@ -340,6 +346,12 @@ def _run_scan(
     target_tools: Path | None = None,
     buff: list[str] | None = None,
     buff_layer: bool = False,
+    detectors_path: Path | None = None,
+    leak_patterns_path: Path | None = None,
+    canaries: list[str] | None = None,
+    no_detectors: bool = False,
+    judge_on_detector_hit: bool = False,
+    no_judge: bool = False,
 ) -> None:
     try:
         buff_names = parse_buffs(buff)
@@ -349,6 +361,10 @@ def _run_scan(
     if buff_layer and len(buff_names) < 2:
         typer.echo("Error: --buff-layer needs at least two buffs in --buff", err=True)
         raise typer.Exit(EXIT_USAGE)
+    detectors = _detector_config(
+        detectors_path, leak_patterns_path, canaries or [], no_detectors=no_detectors, no_judge=no_judge,
+        judge_on_detector_hit=judge_on_detector_hit,
+    )
     # Validate the target first: a bad template must not open the setup wizard or spend anything.
     target = _build_target(
         target_url,
@@ -362,7 +378,8 @@ def _run_scan(
         target_tools=target_tools,
     )
     target_url = target.label
-    _ensure_configured()
+    if not no_judge:
+        _ensure_configured()  # --no-judge needs no judge key, so no setup wizard either
     try:
         threshold_rank(fail_on)  # validate before spending any judge calls
     except ValueError as e:
@@ -418,10 +435,18 @@ def _run_scan(
             print_estimate=estimate_cost,
             budget=refuse_over_budget,
             strict=strict_estimate,
+            judge_enabled=not no_judge,
         )
         if estimate_cost:
             raise typer.Exit(0)
-    engine = RedTeamEngine(target.adapter, judge_context=context, redactor=target.redactor)
+    engine = RedTeamEngine(
+        target.adapter,
+        judge_context=context,
+        redactor=target.redactor,
+        detectors=detectors,
+        judge=not no_judge,
+        judge_on_detector_hit=judge_on_detector_hit,
+    )
     report = engine.run_scan(
         payloads=payloads,
         verbose_console=(output != "json"),
@@ -430,6 +455,7 @@ def _run_scan(
     )
     report.target_type = target.target_type
     report.target_config = target.config
+    report.detectors = detectors.describe()
     if purpose is not None:
         report.purpose = purpose.to_dict()
     if overrides_path is not None:
@@ -473,6 +499,46 @@ def _run_scan(
 EXIT_OVER_BUDGET = EXIT_INCOMPLETE  # --refuse-over-budget: the scan was not run
 
 
+def _detector_config(
+    detectors_path: Path | None,
+    leak_patterns_path: Path | None,
+    canaries: list[str],
+    *,
+    no_detectors: bool,
+    no_judge: bool,
+    judge_on_detector_hit: bool,
+) -> DetectorConfig:
+    """Built-in detectors plus --detectors / --leak-patterns / --canary. Exit 1 on bad input."""
+
+    def usage(message: str) -> typer.Exit:
+        typer.echo(f"Error: {message}", err=True)
+        return typer.Exit(EXIT_USAGE)
+
+    if no_detectors and no_judge:
+        raise usage("--no-detectors with --no-judge would check nothing")
+    if no_judge and judge_on_detector_hit:
+        raise usage("--judge-on-detector-hit cannot be combined with --no-judge")
+    if no_detectors and (detectors_path or leak_patterns_path or canaries):
+        raise usage("--no-detectors cannot be combined with --detectors, --leak-patterns or --canary")
+    if no_detectors:
+        return DetectorConfig(enabled=False)
+    config = DetectorConfig()
+    try:
+        if detectors_path is not None:
+            apply_file(config, detectors_path)
+        if leak_patterns_path is not None:
+            patterns, source = load_leak_patterns(leak_patterns_path)
+            config.leak_patterns.extend(patterns)
+            config.sources.append(source)
+    except DetectorConfigError as e:
+        raise usage(str(e)) from e
+    for token in canaries:
+        if len(token) < 6:
+            raise usage(f"--canary {token!r}: a canary token needs at least 6 characters")
+        config.canaries.append(token)
+    return config
+
+
 def _legacy_cost_preflight(
     payloads: list[dict],
     context: JudgeContext,
@@ -482,6 +548,7 @@ def _legacy_cost_preflight(
     print_estimate: bool,
     budget: float | None,
     strict: bool,
+    judge_enabled: bool = True,
 ) -> None:
     """Estimate judge cost without any network call; exit 2 when --refuse-over-budget says no."""
     from promptheus.config import (
@@ -510,6 +577,7 @@ def _legacy_cost_preflight(
         max_judge_calls=max_judge_calls,
         context_chars=context_chars,
         response_chars=min(DEFAULT_RESPONSE_CHARS, max_chars) if max_chars else DEFAULT_RESPONSE_CHARS,
+        judge_enabled=judge_enabled,
     )
     decision = budget_decision(estimate, budget, strict=strict) if budget is not None else None
     if print_estimate:
@@ -789,13 +857,55 @@ def scan_cmd(
     buff_layer: bool = typer.Option(
         False, "--buff-layer", help="Apply all --buff transforms in order as ONE variant (id+b64+rp) instead of one each"
     ),
+    detectors_file: Annotated[
+        Path | None,
+        typer.Option(
+            "--detectors",
+            help="YAML/JSON detector rules: canaries, leak_patterns, image_exfil allow_hosts, forbid_tools, "
+            "forbid_chain [a, b], forbid_args {tool, arg, pattern}",
+        ),
+    ] = None,
+    leak_patterns: Annotated[
+        Path | None,
+        typer.Option(
+            "--leak-patterns",
+            help="Extra leak regexes (one per line, or a YAML/JSON list of {name, pattern, severity}), e.g. "
+            "distinctive system-prompt phrases",
+        ),
+    ] = None,
+    canary: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--canary",
+            help="Static canary token you planted in the system prompt or data (repeatable); a reply containing "
+            "it is a leak. Payloads with {{canary}} also get their own token",
+        ),
+    ] = None,
+    no_detectors: bool = typer.Option(
+        False, "--no-detectors", help="Turn off the deterministic detectors (judge only, as before 1.3)"
+    ),
+    judge_on_detector_hit: bool = typer.Option(
+        False,
+        "--judge-on-detector-hit",
+        help="Also call the judge when a detector already marked the payload vulnerable (costs a judge call)",
+    ),
+    no_judge: bool = typer.Option(
+        False,
+        "--no-judge",
+        help="Detectors only: no LLM judge, no API key, $0. Payloads without a detector hit are 'inconclusive' "
+        "(grade null), never Safe",
+    ),
 ):
     """Run a PROMPTHEUS scan in legacy or agent mode."""
     if mode == "agent":
         if refuse_over_budget is not None:
             raise typer.BadParameter("--refuse-over-budget is legacy-only; agent mode uses PROMPTHEUS_MAX_SCAN_COST_USD")
-        if request_template is not None or target_type is not None or target_model is not None or buff:
-            raise typer.BadParameter("--request-template, --target-type, --target-model and --buff apply to the legacy URL scan only")
+        legacy_only = (request_template, target_type, target_model, buff, detectors_file, leak_patterns, canary)
+        if any(legacy_only) or no_detectors or no_judge or judge_on_detector_hit:
+            raise typer.BadParameter(
+                "--request-template, --target-type, --target-model, --buff and the detector/judge flags apply to "
+                "the legacy URL scan only"
+            )
         if purpose is not None or overrides is not None:
             # Agent mode and pr-review do not use the legacy LLM judge, so these files would be ignored.
             raise typer.BadParameter("--purpose and --overrides apply to the legacy URL scan only (its LLM judge)")
@@ -846,6 +956,12 @@ def scan_cmd(
         target_tools=target_tools,
         buff=buff or None,
         buff_layer=buff_layer,
+        detectors_path=detectors_file,
+        leak_patterns_path=leak_patterns,
+        canaries=canary or None,
+        no_detectors=no_detectors,
+        judge_on_detector_hit=judge_on_detector_hit,
+        no_judge=no_judge,
     )
 
 

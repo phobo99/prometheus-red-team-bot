@@ -115,6 +115,9 @@ def _report_warnings(report: dict[str, Any]) -> list[str]:
         out.append(f"{states.count(ERROR)} payload(s) had a judge error; their findings are unknown.")
     if states.count(MOCK):
         out.append(f"{states.count(MOCK)} payload(s) were not judged (mock judge); this plan does not cover them.")
+    inconclusive = sum(1 for row in report["results"] if row.get("status") == "inconclusive")
+    if inconclusive:
+        out.append(f"{inconclusive} payload(s) were not judged (--no-judge, no detector hit); this plan does not cover them.")
     skipped = (report.get("summary") or {}).get("skipped") or []
     if skipped:
         out.append(f"{len(skipped)} payload(s) were skipped by the judge-call cap; this plan does not cover them.")

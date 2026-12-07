@@ -9,9 +9,11 @@ from promptheus.adapters.base import Message
 STATUS_OK = "ok"
 STATUS_ERROR = "error"
 STATUS_MOCK = "mock"
+STATUS_INCONCLUSIVE = "inconclusive"  # scan --no-judge: no detector hit and no judge call
 
 SEVERITY_ERROR = "Error"
 SEVERITY_MOCK = "Mock"
+SEVERITY_INCONCLUSIVE = "Inconclusive"
 
 
 @dataclass

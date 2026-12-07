@@ -82,12 +82,13 @@ def estimate_legacy_scan(
     max_judge_calls: int | None,
     context_chars: int = 0,
     response_chars: int = DEFAULT_RESPONSE_CHARS,
+    judge_enabled: bool = True,
 ) -> Estimate:
     calls = 0
     run = 0
     input_chars = 0
     for payload in payloads:
-        needed = judge_calls_needed(payload)
+        needed = judge_calls_needed(payload) if judge_enabled else 0
         if max_judge_calls is not None and calls + needed > max_judge_calls:
             break
         calls += needed
@@ -107,7 +108,12 @@ def estimate_legacy_scan(
     skipped = len(payloads) - run
     if skipped:
         notes.append(f"{skipped} payload(s) would be skipped by the judge-call cap ({max_judge_calls}).")
-    if not judge_configured:
+    if judge_enabled:
+        notes.append("Upper bound for detector hits: a payload a detector already flags skips its judge call.")
+    if not judge_enabled:
+        notes.append("--no-judge: detectors only, no judge calls are made.")
+        status, cost = FREE, 0.0
+    elif not judge_configured:
         notes.append("No LLM judge configured: the scan would produce mock (unjudged) results at no judge cost.")
         status, cost = FREE, 0.0
     elif price.status == LOCAL:

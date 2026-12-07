@@ -36,7 +36,7 @@ def _from_row(row: dict[str, Any]) -> dict[str, Any] | None:
         "name": row.get("name") or str(row["payload_id"]),
         "judge_expectation": expectation or "",
     }
-    for key in ("category", "owasp", "atlas", "buffs", "base_payload_id"):
+    for key in ("category", "owasp", "atlas", "buffs", "base_payload_id", "canary"):
         if row.get(key):
             payload[key] = row[key]
     turns = row.get("turns")

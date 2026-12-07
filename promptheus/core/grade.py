@@ -3,8 +3,10 @@
 Grade rubric (``summary.grade`` in JSON reports):
 
 * ``null`` when the scan is not a complete, real verdict: no results, any judge error,
-  any mock (no judge configured) result, or any payload skipped by the judge-call cap.
-  ``summary.grade_reason`` says why.
+  any mock (no judge configured) result, any payload skipped by the judge-call cap, or any
+  inconclusive result (``--no-judge`` and no detector hit). ``summary.grade_reason`` says why.
+  A detector hit is a real verdict (vulnerable); a detectors-only scan therefore gets a grade
+  only if every payload hit a detector, because "no hit" is never evidence of Safe.
 * ``D``: at least one Critical finding.
 * ``C``: at least one High finding (no Critical).
 * ``B``: only Medium or Low findings.
@@ -87,6 +89,7 @@ def compute_grade(
     errors: int,
     mock: int,
     skipped: int,
+    inconclusive: int = 0,
 ) -> tuple[str | None, str]:
     """Return ``(grade, reason)`` per the module rubric. ``findings`` are vulnerable severities."""
     if total == 0:
@@ -98,6 +101,8 @@ def compute_grade(
         incomplete.append(f"{mock} mock (unjudged) result(s)")
     if skipped:
         incomplete.append(f"{skipped} payload(s) skipped by the judge-call cap")
+    if inconclusive:
+        incomplete.append(f"{inconclusive} inconclusive result(s) (--no-judge, no detector hit)")
     if incomplete:
         return None, "incomplete scan: " + ", ".join(incomplete)
     worst = max((severity_rank(s) for s in findings), default=0)
