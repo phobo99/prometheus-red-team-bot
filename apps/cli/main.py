@@ -21,6 +21,7 @@ from promptheus.core.grade import threshold_rank
 from promptheus.core.replay import plan_replay
 from promptheus.core.report_diff import ReportFormatError, diff_reports, load_report
 from promptheus.core.report_diff import format_text as format_diff_text
+from promptheus.core.sarif import fails_threshold, to_sarif
 from promptheus.diff import (
     get_diff_from_commit_list,
     get_diff_from_commits,
@@ -38,6 +39,8 @@ app = typer.Typer(help="PROMPTHEUS Red-Team CLI")
 EXIT_JUDGE_ERROR = 2
 EXIT_INCOMPLETE = EXIT_JUDGE_ERROR
 EXIT_USAGE = 1
+# --fail-on threshold met by a vulnerable finding (legacy scan). Shares 1 with usage errors.
+EXIT_FAIL_ON = 1
 
 
 def _build_diff_context(repo_path: str, commit_range: str | None, last_n: int | None):
@@ -158,8 +161,16 @@ def _run_scan(
     max_judge_calls: int | None = None,
     replay_from: Path | None = None,
     replay_min_severity: str = "high",
+    sarif_path: Path | None = None,
+    sarif_artifact: str | None = None,
+    fail_on: str = "none",
 ) -> None:
     _ensure_configured()
+    try:
+        threshold_rank(fail_on)  # validate before spending any judge calls
+    except ValueError as e:
+        typer.echo(f"Error: --fail-on: {e}", err=True)
+        raise typer.Exit(EXIT_USAGE) from e
     try:
         # The flag wins over PROMPTHEUS_MAX_JUDGE_CALLS; a malformed env value is an error, not "no cap".
         judge_call_cap = max_judge_calls if max_judge_calls is not None else config.get_max_judge_calls()
@@ -188,8 +199,17 @@ def _run_scan(
         # Text mode already printed these warnings in the summary; keep JSON on stdout clean.
         for warning in report.warnings():
             typer.echo(f"WARNING: {warning}", err=True)
+    if sarif_path is not None:
+        sarif_path.parent.mkdir(parents=True, exist_ok=True)
+        sarif_path.write_text(json.dumps(to_sarif(report, artifact=sarif_artifact), indent=2), encoding="utf-8")
+        if output != "json":
+            Console().print(f"[cyan]SARIF written:[/cyan] {sarif_path}")
+    # Incomplete (2) wins over --fail-on (1): an unjudged payload is never reported as a pass or a plain fail.
     if report.error_count or report.skipped_count:
         raise typer.Exit(EXIT_INCOMPLETE)
+    if fails_threshold(report, fail_on):
+        typer.echo(f"FAIL: at least one finding at or above --fail-on {fail_on.lower()}", err=True)
+        raise typer.Exit(EXIT_FAIL_ON)
 
 
 def _run_agent_scan(
@@ -343,6 +363,22 @@ def scan_cmd(
         "--replay-min-severity",
         help="With --replay-from: lowest severity to replay (critical, high, medium, low)",
     ),
+    sarif: Annotated[
+        Path | None,
+        typer.Option("--sarif", help="Also write the legacy scan result as SARIF 2.1.0 to this path"),
+    ] = None,
+    sarif_artifact: str = typer.Option(
+        None,
+        "--sarif-artifact",
+        help="Repository-relative file to attach SARIF results to (e.g. the system prompt file); "
+        "GitHub code scanning needs one to display alerts",
+    ),
+    fail_on: str = typer.Option(
+        "none",
+        "--fail-on",
+        help="Exit 1 when any finding is at or above this severity: critical, high, medium, low or none "
+        "(legacy mode). Judge errors and skipped payloads still exit 2",
+    ),
 ):
     """Run a PROMPTHEUS scan in legacy or agent mode."""
     if mode == "agent":
@@ -374,6 +410,9 @@ def scan_cmd(
         max_judge_calls=max_judge_calls,
         replay_from=replay_from,
         replay_min_severity=replay_min_severity,
+        sarif_path=sarif,
+        sarif_artifact=sarif_artifact or None,
+        fail_on=fail_on,
     )
 
 
