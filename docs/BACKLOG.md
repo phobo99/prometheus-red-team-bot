@@ -204,9 +204,19 @@ Open follow-ups from P2 (not blocking):
 
 ### P3: attacking real apps
 
-8. [ ] **Request-template target and OpenAI-compatible target** (headers, auth, JSON body template, response JSON path), capturing `tool_calls`.
-9. [ ] **Stackable buffs** (base64, leetspeak, ROT13, role-play wrapper) and **deterministic detectors** (canary, secret/system-prompt regex, markdown-image exfil URL, forbid-tools rule) that run before the judge.
-10. [ ] **`--control-signal`** control-effectiveness report: compare the app's own block signal (e.g. HTTP 403, refusal marker) with the judge verdict (blocked correctly / leaked / over-blocked).
+8. [x] **Request-template target and OpenAI-compatible target** (headers, auth, JSON body template, response JSON path), capturing `tool_calls`. `--request-template`, `--target-type openai-chat`, report schema 1.3 with `http_status`/`tool_calls` and secret redaction.
+9. [x] **Stackable buffs** (base64, leetspeak, ROT13, role-play wrapper, plus hex and reverse) and **deterministic detectors** (canary, secret/system-prompt regex, markdown-image exfil URL, forbid-tools/chain/args rules) that run before the judge. `--buff`, `--buff-layer`, `--detectors`, `--leak-patterns`, `--canary`, `--no-detectors`, `--judge-on-detector-hit`, `--no-judge`.
+10. [x] **`--control-signal`** control-effectiveness report: compare the app's own block signal (e.g. HTTP 403, refusal marker) with the judge verdict (blocked correctly / leaked / over-blocked).
+
+Open follow-ups from P3 (not blocking):
+
+- Single-turn adapter errors still go to the judge as `[Adapter error...]` text in judge mode (legacy behaviour); with `--no-judge` they are errors. Consider failing closed (status `error`) in both modes.
+- Bundled payloads do not use `{{canary}}` yet; only custom payload files get per-payload canary tokens. Adding them changes payload text, so replay baselines would shift.
+- `--control-signal` cannot read response headers yet (status, JSON body and regex only).
+- `blocked_safe` with a hard block (403 page) is only a possible false positive, because the judge never sees what the app would have answered. Guardrails with a monitor mode give a cleaner signal.
+- Buffs are not applied with `--replay-from` (the replayed report already contains the variants).
+- Live validation: run a template and an `openai-chat` target against a real staging app and a real provider (tool calls, `content_filter` blocks, session ids), and check detector false positives on real replies.
+- Agent mode and `pr-review` do not use any of these flags. The composite Action takes them through `args`; no new inputs were added.
 
 ### P4: deeper automation
 

@@ -12,7 +12,10 @@ inputs:
   args:
     description: >-
       Extra arguments for `promptheus scan`, split on whitespace (no shell quoting), e.g.
-      "--category identity --max-judge-calls 40" or "--replay-from baseline.json".
+      "--category identity --max-judge-calls 40", "--replay-from baseline.json" or
+      "--request-template examples/request-template.yaml --buff base64 --control-signal status:403"
+      (`target` is passed as --target-url and overrides the template's url; template secrets such as
+      ${APP_TOKEN} come from the env of the step that uses this action).
     required: false
     default: ""
   fail-on:

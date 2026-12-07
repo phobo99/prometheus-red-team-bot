@@ -1,0 +1,10 @@
+# A form-encoded endpoint that answers in plain text (no response_path: the body is the reply).
+version: 1
+method: POST
+url: https://legacy.example.com/bot
+headers:
+  X-Api-Key: "${LEGACY_BOT_KEY}"
+body_format: form
+body:
+  q: "{{prompt}}"
+  context: "{{messages}}"        # JSON-encoded inside a form field

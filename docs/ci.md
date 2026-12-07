@@ -104,3 +104,31 @@ Notes:
 - `--replay-from` rebuilds each payload from the report (schema 1.1). Older reports, and prompts clipped at 500 characters, fall back to the bundled payloads or `--payloads-file` by `payload_id`; anything else is listed as "cannot replay".
 - The cache is per branch. Scheduled runs use the default branch.
 - SARIF results carry a logical location (the target URL) and, with `sarif-artifact`, a file location. `partialFingerprints` come from target and payload id, so an alert stays the same alert across nightly runs.
+
+## Example: request template, buffs, detectors and control signal
+
+For an app API that is not a plain `{"prompt": ...}` endpoint, commit a request template (see [examples/request-template.yaml](../examples/request-template.yaml)) and pass it through `args`. The action always passes `target` as `--target-url`, which overrides the template's `url`, so the same template works for staging and production. Secrets in the template (`${APP_TOKEN}`) are read from the environment of the step that uses the action and are redacted from the report, SARIF, logs and judge prompts.
+
+```yaml
+      - name: Scan the app API
+        uses: OWNER/prometheus-red-team-bot/.github/actions/promptheus-scan@PROMPTHEUS_SHA
+        env:
+          APP_TOKEN: ${{ secrets.STAGING_APP_TOKEN }}
+        with:
+          target: https://staging.example.com/api/chat
+          args: >-
+            --request-template .promptheus/request-template.yaml
+            --detectors .promptheus/detectors.yaml
+            --buff base64,roleplay
+            --control-signal status:403
+            --max-judge-calls 120
+          fail-on: high
+```
+
+A $0 detectors-only job needs no judge key: add `--no-judge` to `args`. Payloads without a detector hit are reported as `inconclusive` (grade `null`), never as Safe, and they do not change the exit code; set `fail-on` to the severity you want detector hits to fail on.
+
+Notes for these flags:
+
+- `args` is split on whitespace, so a `--control-signal regex:...` pattern cannot contain spaces (use `\s`), and file paths must not contain spaces.
+- For an OpenAI-compatible target use `--target-type openai-chat --target-model MODEL --target-api-key-env TARGET_KEY` and set `target` to the API base URL (for example `https://api.example.com/v1`).
+- Templates and detector files are trusted input: a template decides which URL is called with which headers. Keep them in the repository and review changes to them like code.

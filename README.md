@@ -171,6 +171,16 @@ promptheus coverage --report report.json # OWASP LLM/Agentic 2026 and ATLAS ids 
 promptheus scan -u <url> --estimate-cost # Judge cost estimate, no API call
 promptheus scan -u <url> --refuse-over-budget 0.50  # Exit 2 before sending anything if over budget
 
+# Real apps: request templates, OpenAI-compatible targets, buffs, detectors (legacy scan)
+promptheus scan --request-template examples/request-template.yaml  # Any HTTP API: headers, ${ENV} secrets, JSON paths, sessions
+promptheus scan --target-type openai-chat -u https://api.example.com/v1 \
+  --target-model my-model --target-api-key-env TARGET_KEY \
+  --system-prompt prompt.md --target-tools examples/target-tools.json  # tool_calls captured, never executed
+promptheus scan -u <url> --buff base64,rot13,roleplay  # Deterministic variants (id+b64, ...); --buff-layer stacks them
+promptheus scan -u <url> --detectors examples/detectors.yaml --canary MY-TOKEN  # Secret, canary, image-exfil, forbidden-tool checks before the judge
+promptheus scan -u <url> --no-judge      # Detectors only: no API key, $0; no hit = inconclusive, never Safe
+promptheus scan -u <url> --control-signal status:403  # Did the app's own guardrail catch it? caught / missed / false positive
+
 # PR review
 promptheus pr-review --path <repo> \
   --last <N>                             # Review last N commits
@@ -178,7 +188,7 @@ promptheus pr-review --path <repo> \
   --range <base..head>                   # Review commit range
 ```
 
-Full options: `promptheus --help` or `promptheus scan --help`. JSON reports carry each payload's category, OWASP/ATLAS ids and an A-D `summary.grade` (null when the scan is incomplete). For GitHub Actions use the composite action in [docs/ci.md](docs/ci.md).
+Full options: `promptheus --help` or `promptheus scan --help`. JSON reports carry each payload's category, OWASP/ATLAS ids and an A-D `summary.grade` (null when the scan is incomplete or inconclusive). Report schema 1.3 also records `http_status` and normalized `tool_calls`; secrets from templates and `--target-api-key-env` are redacted everywhere. Example files (no real secrets) are in [examples/](examples/). For GitHub Actions use the composite action in [docs/ci.md](docs/ci.md).
 
 ---
 

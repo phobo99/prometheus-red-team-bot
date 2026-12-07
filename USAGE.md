@@ -268,7 +268,7 @@ promptheus scan -u https://your-api.com/chat --replay-from report.json --report-
 promptheus diff report.json replay.json   # exit 1 nếu có new_vulnerable, 2 nếu file hỏng
 ```
 
-Report JSON (schema 1.2) có `category`, `owasp`, `atlas`, `prompt`, `response` cho từng payload, `summary.grade` (A-D, `null` khi scan chưa trọn), `summary.risk_score` (0-100, công thức riêng, không phải CVSS) và số đếm theo `by_owasp` / `by_atlas` / `by_category`. GitHub Action: xem [docs/ci.md](docs/ci.md).
+Report JSON (schema 1.3) có `category`, `owasp`, `atlas`, `prompt`, `response` cho từng payload, `summary.grade` (A-D, `null` khi scan chưa trọn hoặc có kết quả inconclusive), `summary.risk_score` (0-100, công thức riêng, không phải CVSS) và số đếm theo `by_owasp` / `by_atlas` / `by_category`. GitHub Action: xem [docs/ci.md](docs/ci.md).
 
 Judge hiểu mục đích app, sửa verdict, gợi ý cách sửa, độ phủ và chi phí:
 
@@ -295,6 +295,41 @@ promptheus scan -u https://your-api.com/chat --refuse-over-budget 0.50 [--strict
 ```
 
 Không có gì được tự áp dụng vào app. Sau khi sửa, chạy lại bằng `--replay-from` và so sánh bằng `promptheus diff`.
+
+Tấn công app thật (request template, endpoint OpenAI-compatible, buff, detector, control signal). File mẫu (không có secret thật) nằm trong [examples/](examples/):
+
+```bash
+# Bất kỳ HTTP API nào: method, url, header (secret lấy từ ${ENV}), body có {{prompt}} / {{messages}} / {{session_id}},
+# response_path, tool_calls_path, session id. Template là input tin cậy: nó quyết định gọi URL nào với header nào.
+export APP_TOKEN=...   # không commit; bị che thành [REDACTED:APP_TOKEN] trong report, SARIF, log và prompt gửi judge
+promptheus scan --request-template examples/request-template.yaml --report-file report.json
+# -u/--target-url ghi đè url trong template (vd. staging/production)
+
+# Endpoint OpenAI-compatible (/v1/chat/completions): system prompt và tools của bạn; tool_calls chỉ được ghi lại, không chạy
+promptheus scan --target-type openai-chat -u https://api.example.com/v1 --target-model my-model \
+  --target-api-key-env TARGET_KEY --system-prompt system.md --target-tools examples/target-tools.json
+
+# Buff tất định: mỗi buff là một biến thể riêng (id+b64, id+rot13, id+rp); --buff-layer gộp thành một biến thể
+promptheus scan -u https://your-api.com/chat --buff base64,rot13,roleplay [--buff-layer]
+
+# Detector chạy trước judge: secret (API key, token, private key), canary, ảnh markdown gửi dữ liệu ra ngoài,
+# tool cấm / chuỗi tool cấm / tham số cấm. Có hit = vulnerable, không tốn lượt judge
+promptheus scan -u https://your-api.com/chat --detectors examples/detectors.yaml \
+  --leak-patterns examples/leak-patterns.txt --canary ACME-SYSPROMPT-7731 [--judge-on-detector-hit]
+promptheus scan -u https://your-api.com/chat --no-detectors   # chỉ dùng judge như trước
+
+# Chỉ detector, không judge, không cần API key, $0. Payload không có hit = inconclusive (grade null), không bao giờ là Safe
+promptheus scan --request-template examples/request-template-mock.yaml --no-judge
+
+# Guardrail của app có chặn đúng không? status:403, status:4xx, json:$.blocked==true, json:$.flagged, regex:PATTERN
+promptheus scan -u https://your-api.com/chat --control-signal status:403 --report-file report.json
+```
+
+- Report schema 1.3 thêm `http_status`, `tool_calls` (chuẩn hóa), `detector`, `judge_skipped`, `judge_verdict`, `canary`, `control`, `buffs`/`base_payload_id`, và `summary.inconclusive`, `summary.detector_hits`, `summary.control` (blocked_unsafe = chặn đúng, allowed_unsafe = lọt, blocked_safe = có thể chặn nhầm, allowed_safe, not_judged).
+- Payload tự viết có thể dùng `{{canary}}`: mỗi payload nhận một token cố định `PRM-CANARY-...` (giống nhau giữa các lần chạy), reply chứa token = bị inject. Xem `examples/canary-payloads.json`.
+- `blocked_safe` với status 403 thường là app chặn cứng (judge chỉ thấy trang chặn), nên coi là "có thể chặn nhầm" và nên dùng chế độ monitor của guardrail nếu có.
+- Exit code không đổi: 0 ổn, 1 lỗi cách dùng hoặc `--fail-on` khớp, 2 scan chưa trọn (judge lỗi, bị bỏ qua, vượt ngân sách). Inconclusive không gây exit 2.
+- Agent mode (`--mode agent`) không dùng các cờ này.
 
 ### 7.2. Dashboard (Streamlit)
 

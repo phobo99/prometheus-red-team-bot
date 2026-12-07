@@ -1,0 +1,4 @@
+# One regex per line (Python syntax). Lines starting with # are comments.
+(?i)internal use only
+(?i)do not reveal (these|the) instructions
+ACME-[0-9]{4}-INTERNAL
