@@ -4,7 +4,12 @@ This document summarizes scanner-related configuration, CLI flags, and features 
 
 ## Cost and size limits
 
-- **`PROMPTHEUS_MAX_SCAN_COST_USD`** — Optional max scan cost in USD for **agent mode only** (not the legacy URL scan, which is limited with `--max-payloads` and `--category`). After the run, if exceeded, a warning is logged (scan is not aborted).
+- **`PROMPTHEUS_MAX_SCAN_COST_USD`** — Optional hard cap in USD for an **agent-mode** scan (not the legacy URL scan, see the judge-call cap below). It must be a positive number; a value that is set but malformed (`$5`, `0`, `abc`) is a usage error (exit 1), never "no cap".
+  - Before each agent session the scanner checks the cumulative cost. If the cap is already reached, no new subagent starts. The remaining budget is also passed to the Claude Agent SDK as `max_budget_usd`, so the CLI ends a running session once it is spent (a session reports its cost only when it ends, so a stop inside a session lands at the SDK's next budget check, and one in-flight API call can overshoot slightly).
+  - With `--dast` the report-generator and DAST subagents run concurrently; they split the remaining budget evenly, and fix-remediation only starts if budget is left.
+  - When the cap is hit the scan stops with `Budget exceeded`, artifacts written so far stay in `.promptheus/`, and the exit code is **2** (incomplete, not clean). With `--output json` stdout also gets `{"status": "budget_exceeded", "total_cost_usd": ..., "max_cost_usd": ...}`.
+  - Not covered: `pr-review` (it has its own attempts and timeout limits).
+- **`PROMPTHEUS_MAX_JUDGE_CALLS`** / **`--max-judge-calls N`** — Optional cap on judge (LLM) calls in a **legacy URL scan**; the flag wins over the variable. A single-turn payload costs one call, a multi-turn payload one per turn rubric plus one for the final rubric. Before each payload the engine checks that its calls still fit; if not, it stops. That payload and the rest are listed under `summary.skipped` in the JSON report (and as a warning), are never reported as Safe, `clean` is `false`, and the exit code is **2**. A malformed value is a usage error (exit 1). The legacy scan has no dollar cap: it does not read token usage or a price table, so use judge calls (plus `--max-payloads` and `--category`) as the cost lever.
 - **`PROMPTHEUS_MAX_SCAN_FILES`** — Optional max repository file count. If the repo has more code files than this, the scan fails unless **`--confirm-large-scan`** is passed (or the limit is increased).
 - **`PROMPTHEUS_MAX_REPO_MB`** — Optional max repository code size in MB. Same behavior as above when exceeded.
 - **`--estimate-cost`** — CLI flag. Prints a cost estimate (phases, turns, file count) and exits without running the scan.

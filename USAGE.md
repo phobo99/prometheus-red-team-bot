@@ -100,6 +100,7 @@ promptheus scan --mode agent --target-path /path/to/large/repo \
 - `PROMPTHEUS_SCAN_TIMEOUT_SECONDS` — Timeout cho scan (giây, mặc định: 3600 = 1 giờ). Set `0` để tắt timeout.
 - `PROMPTHEUS_MAX_SCAN_FILES` — Giới hạn số file (yêu cầu `--confirm-large-scan` khi vượt)
 - `PROMPTHEUS_MAX_REPO_MB` — Giới hạn dung lượng repo MB (yêu cầu `--confirm-large-scan` khi vượt)
+- `PROMPTHEUS_MAX_SCAN_COST_USD` — Giới hạn chi phí agent scan (USD). Vượt mức thì scan **dừng trước subagent kế tiếp**, in `Budget exceeded` và thoát với **exit code 2** (scan chưa hoàn tất). Giá trị sai (`$5`, `0`) báo lỗi, không bỏ qua giới hạn. Chi tiết: [docs/scanner_config.md](docs/scanner_config.md)
 
 ---
 
@@ -378,6 +379,8 @@ python -m promptheus.interfaces.slack_bot
 | `PROMPTHEUS_SCAN_TIMEOUT_SECONDS` | Timeout cho agent scan (giây) | `3600` (1 giờ) |
 | `PROMPTHEUS_MAX_SCAN_FILES` | Giới hạn số file | (không giới hạn) |
 | `PROMPTHEUS_MAX_REPO_MB` | Giới hạn dung lượng repo (MB) | (không giới hạn) |
+| `PROMPTHEUS_MAX_SCAN_COST_USD` | Chi phí tối đa của agent scan (USD); dừng trước subagent kế tiếp, exit code 2 | (không giới hạn) |
+| `PROMPTHEUS_MAX_JUDGE_CALLS` | Số lần gọi judge tối đa của legacy scan (hoặc `--max-judge-calls`); payload chưa chạy được liệt kê trong `summary.skipped`, exit code 2 | (không giới hạn) |
 | `PROMPTHEUS_FIX_REMEDIATION_ENABLED` | Bật agent fix-remediation | `false` |
 
 **Lưu ý timeout:**

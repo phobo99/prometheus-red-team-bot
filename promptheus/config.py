@@ -20,6 +20,24 @@ def _stored() -> dict:
     return _cache
 
 
+def _get_strict_limit(name: str, cast: type) -> float | None:
+    """Read an optional positive limit; unset or empty => None, set but unusable => ValueError.
+
+    Spending caps must never fail open: a typo such as ``$5`` or ``0`` raises instead of
+    silently running without a limit.
+    """
+    raw = (os.getenv(name) or "").strip()
+    if not raw:
+        return None
+    try:
+        value = cast(raw)
+    except ValueError:
+        value = None
+    if value is None or not 0 < value < float("inf"):
+        raise ValueError(f"{name} must be a positive {cast.__name__}, got {raw!r}")
+    return value
+
+
 def _get_int(name: str, default: int) -> int:
     """Read a positive integer env var, falling back when invalid."""
     raw = os.getenv(name)
@@ -251,9 +269,20 @@ class RuntimeConfig:
             self.DEFAULTS["pr_review_timeout_seconds"],
         )
 
-    def get_max_scan_cost_usd(self) -> Optional[float]:
-        """Optional max scan cost in USD; when set, scanner checks after run. Env: PROMPTHEUS_MAX_SCAN_COST_USD."""
-        return _get_float("PROMPTHEUS_MAX_SCAN_COST_USD", None)
+    def get_max_scan_cost_usd(self) -> float | None:
+        """Optional hard cap in USD for an agent-mode scan. Env: PROMPTHEUS_MAX_SCAN_COST_USD.
+
+        Raises ValueError when the variable is set but is not a positive number.
+        """
+        return _get_strict_limit("PROMPTHEUS_MAX_SCAN_COST_USD", float)
+
+    def get_max_judge_calls(self) -> int | None:
+        """Optional cap on judge (LLM) calls in a legacy URL scan. Env: PROMPTHEUS_MAX_JUDGE_CALLS.
+
+        Raises ValueError when the variable is set but is not a positive integer.
+        """
+        value = _get_strict_limit("PROMPTHEUS_MAX_JUDGE_CALLS", int)
+        return None if value is None else int(value)
 
     def get_max_scan_files(self) -> Optional[int]:
         """Optional max repository file count; when exceeded requires --confirm-large-scan. Env: PROMPTHEUS_MAX_SCAN_FILES."""

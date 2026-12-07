@@ -80,6 +80,7 @@ class ScanResponse(BaseModel):
     results: list[ScanResultItem]
     errors: int = 0
     mock: int = 0
+    skipped: int = 0  # payloads not run because PROMPTHEUS_MAX_JUDGE_CALLS was reached
     clean: bool = False
     warnings: list[str] = []
 
@@ -124,6 +125,7 @@ def run_scan(req: ScanRequest, _: None = Depends(require_api_auth)) -> ScanRespo
         ],
         errors=report.error_count,
         mock=report.mock_count,
+        skipped=report.skipped_count,
         clean=report.is_clean,
         warnings=report.warnings(),
     )

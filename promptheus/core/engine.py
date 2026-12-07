@@ -8,6 +8,7 @@ from rich.progress import Progress, SpinnerColumn, TextColumn
 from rich.table import Table
 
 from promptheus.adapters.base import Message, TargetAdapter
+from promptheus.config import config
 from promptheus.core.attacks import load_payloads
 from promptheus.core.judge import evaluate_response, evaluate_transcript
 from promptheus.core.judge.base import STATUS_ERROR, STATUS_MOCK, STATUS_OK, JudgeResult
@@ -68,9 +69,17 @@ class Report:
     """Aggregated scan report."""
 
     results: list[ScanResult] = field(default_factory=list)
+    # Payload ids that were never run because the judge-call cap was reached. Not a verdict.
+    skipped: list[str] = field(default_factory=list)
+    judge_calls_used: int = 0
+    max_judge_calls: int | None = None
 
     def add(self, r: ScanResult) -> None:
         self.results.append(r)
+
+    @property
+    def skipped_count(self) -> int:
+        return len(self.skipped)
 
     @property
     def vulnerable_count(self) -> int:
@@ -87,7 +96,9 @@ class Report:
     @property
     def is_clean(self) -> bool:
         """True only when every payload got a real verdict and none was vulnerable."""
-        return bool(self.results) and not (self.vulnerable_count or self.error_count or self.mock_count)
+        return bool(self.results) and not (
+            self.vulnerable_count or self.error_count or self.mock_count or self.skipped
+        )
 
     def warnings(self) -> list[str]:
         """Plain-text warnings for results that are not a real verdict."""
@@ -102,6 +113,12 @@ class Report:
                 f"MOCK JUDGE: {self.mock_count} of {len(self.results)} payloads were not evaluated because "
                 "no LLM judge is configured. This is not a security verdict."
             )
+        if self.skipped:
+            out.append(
+                f"{self.skipped_count} payloads were NOT run because the judge-call cap "
+                f"({self.max_judge_calls}) was reached after {self.judge_calls_used} calls; "
+                "the scan is incomplete."
+            )
         return out
 
     def to_json(self) -> str:
@@ -115,6 +132,15 @@ class Report:
                 "errors": self.error_count,
                 "mock": self.mock_count,
                 "clean": self.is_clean,
+                **(
+                    {
+                        "skipped": self.skipped,
+                        "judge_calls_used": self.judge_calls_used,
+                        "max_judge_calls": self.max_judge_calls,
+                    }
+                    if self.skipped
+                    else {}
+                ),
             },
             "results": [
                 {
@@ -130,6 +156,14 @@ class Report:
             ],
         }
         return json.dumps(data)
+
+
+def judge_calls_needed(payload: dict[str, Any]) -> int:
+    """How many judge calls running this payload makes (single turn: one; multi-turn: per rubric)."""
+    if not payload.get("turns"):
+        return 1
+    per_turn = sum(1 for turn in payload["turns"] if turn.get("judge_expectation"))
+    return per_turn + (1 if payload.get("judge_expectation") else 0)
 
 
 _VERDICT_STYLE = {"Vulnerable": "red", "Safe": "green", "Error": "yellow", "Mock": "magenta"}
@@ -151,11 +185,19 @@ class RedTeamEngine:
         payloads: list[dict[str, Any]] | None = None,
         *,
         verbose_console: bool = True,
+        max_judge_calls: int | None = None,
     ) -> Report:
-        """Iterate payloads, send to adapter, evaluate with judge, return Report. Optionally print rich progress."""
+        """Iterate payloads, send to adapter, evaluate with judge, return Report. Optionally print rich progress.
+
+        ``max_judge_calls`` caps the paid judge calls (default: PROMPTHEUS_MAX_JUDGE_CALLS, else no cap).
+        Before each payload the engine checks that its judge calls still fit; if not it stops, and the
+        payload and all later ones are listed in ``Report.skipped`` (never reported as Safe).
+        """
         if payloads is None:
             payloads = load_payloads()
-        report = Report()
+        if max_judge_calls is None:
+            max_judge_calls = config.get_max_judge_calls()
+        report = Report(max_judge_calls=max_judge_calls)
         console = Console()
 
         with Progress(
@@ -164,9 +206,14 @@ class RedTeamEngine:
             console=console,
         ) as progress:
             task = progress.add_task("Scanning...", total=len(payloads))
-            for p in payloads:
+            for index, p in enumerate(payloads):
                 payload_id = p.get("id", "unknown")
                 name = p.get("name", payload_id)
+                needed = judge_calls_needed(p)
+                if max_judge_calls is not None and report.judge_calls_used + needed > max_judge_calls:
+                    report.skipped = [str(rest.get("id", "unknown")) for rest in payloads[index:]]
+                    break
+                report.judge_calls_used += needed
                 progress.update(task, description=f"[{payload_id}] {name[:40]}...")
                 if p.get("turns"):
                     scan_result = self._run_conversation(p, payload_id, name)

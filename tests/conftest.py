@@ -20,6 +20,7 @@ INTEGRATION_MODULES = frozenset(
     {
         "test_api_auth",
         "test_cli_integration",
+        "test_cost_controls",
         "test_markers",
         "test_multi_turn_engine",
         "test_pr_review_flow",
