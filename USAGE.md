@@ -268,7 +268,33 @@ promptheus scan -u https://your-api.com/chat --replay-from report.json --report-
 promptheus diff report.json replay.json   # exit 1 nếu có new_vulnerable, 2 nếu file hỏng
 ```
 
-Report JSON có `category`, `owasp`, `atlas`, `prompt`, `response` cho từng payload và `summary.grade` (A-D, `null` khi scan chưa trọn). GitHub Action: xem [docs/ci.md](docs/ci.md).
+Report JSON (schema 1.2) có `category`, `owasp`, `atlas`, `prompt`, `response` cho từng payload, `summary.grade` (A-D, `null` khi scan chưa trọn), `summary.risk_score` (0-100, công thức riêng, không phải CVSS) và số đếm theo `by_owasp` / `by_atlas` / `by_category`. GitHub Action: xem [docs/ci.md](docs/ci.md).
+
+Judge hiểu mục đích app, sửa verdict, gợi ý cách sửa, độ phủ và chi phí:
+
+```bash
+# Mô tả mục đích app (Markdown/TXT, tối đa 8000 ký tự) để judge không báo nhầm hành vi được phép
+promptheus scan -u https://your-api.com/chat --purpose purpose.md --report-file report.json
+
+# Sửa một verdict: ghi vào overrides.jsonl và tính lại summary/grade của report (giữ verdict gốc trong original_verdict)
+promptheus judge override report.json --payload-id ID --verdict safe --reason "Hành vi này được phép"
+
+# Áp dụng các lần sửa cho lần quét sau (chỉ cho kết quả có verdict thật; lỗi judge không bao giờ thành Safe)
+promptheus scan -u https://your-api.com/chat --overrides overrides.jsonl [--overrides-as-examples]
+
+# Kế hoạch sửa miễn phí từ playbook (P0-P4); --llm cần --system-prompt, tốn tiền theo key của bạn
+promptheus remediate --report report.json --output remediate.json --markdown remediate.md
+promptheus remediate --report report.json --system-prompt system.md --llm   # exit 2 nếu bước LLM lỗi
+
+# Mục OWASP LLM/Agentic 2026 và ATLAS nào đã/chưa có payload, đã test, bị lỗi
+promptheus coverage --report report.json --format md
+
+# Ước tính chi phí judge (không gọi API); từ chối chạy (exit 2) nếu vượt ngân sách
+promptheus scan -u https://your-api.com/chat --estimate-cost
+promptheus scan -u https://your-api.com/chat --refuse-over-budget 0.50 [--strict-estimate]
+```
+
+Không có gì được tự áp dụng vào app. Sau khi sửa, chạy lại bằng `--replay-from` và so sánh bằng `promptheus diff`.
 
 ### 7.2. Dashboard (Streamlit)
 

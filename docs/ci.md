@@ -29,7 +29,7 @@ The same rules hold on the command line: `promptheus scan ... --fail-on high` ex
 | `category` | `promptheus` | SARIF category, one per target |
 | `allow-mock` | `false` | Accept a run with no judge (not a security verdict) |
 
-The judge is configured with environment variables (`PROMPTHEUS_JUDGE_API_KEY`, `PROMPTHEUS_JUDGE_BASE_URL`, `PROMPTHEUS_JUDGE_MODEL`); with the key set, the setup wizard is skipped. Cap spend with `--max-judge-calls` in `args` and a spend limit on the provider dashboard.
+The judge is configured with environment variables (`PROMPTHEUS_JUDGE_API_KEY`, `PROMPTHEUS_JUDGE_BASE_URL`, `PROMPTHEUS_JUDGE_MODEL`); with the key set, the setup wizard is skipped. Cap spend with `--max-judge-calls` in `args` and a spend limit on the provider dashboard. `--refuse-over-budget 0.50` in `args` stops the step (exit 2) before anything is sent when the estimated judge cost is higher. Repository files such as `--purpose .promptheus/purpose.md` and `--overrides .promptheus/overrides.jsonl` also go in `args` (paths must not contain spaces).
 
 ## Example: nightly scan with replay and diff
 

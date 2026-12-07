@@ -1,6 +1,6 @@
 # Backlog
 
-Work that is deliberately not done yet. Last updated 2026-12-07 (P2 items 1-7 done; free-tier parity roadmap added).
+Work that is deliberately not done yet. Last updated 2026-12-07 (P2 items 1-7 done; free-tier parity roadmap P1 and P2 done).
 
 - [Live validation (deferred)](#live-validation-deferred): run a real scan against paid APIs, later.
 - [Remaining P2 items](#remaining-p2-items)
@@ -102,14 +102,14 @@ Each provider row in step 3 is checked, the results table is filled in, and any 
 2. `GET /payloads` needs the same auth as `POST /scan`.
 3. Cost cap is real. Agent mode stops before the next subagent (`PROMPTHEUS_MAX_SCAN_COST_USD`, SDK `max_budget_usd`, exit 2); the legacy scan has `--max-judge-calls` / `PROMPTHEUS_MAX_JUDGE_CALLS`. PR review is not covered by the cap yet.
 4. Agent config consolidated into `AGENTS.md`, `.agents/skills/` and a `CLAUDE.md` pointer (per-tool paths are in `AGENTS.md`).
-5. Lint/type ratchet: `scripts/check_lint_baseline.py` and `scripts/lint_baseline.json` (ruff 677 on `ruff check .`, mypy 87), enforced by the `lint-baseline` CI job. Reduce over time with `--update`.
+5. Lint/type ratchet: `scripts/check_lint_baseline.py` and `scripts/lint_baseline.json` (ruff 677 on `ruff check .`, mypy 87 when added; ruff 676 after the parity P2 work), enforced by the `lint-baseline` CI job. Reduce over time with `--update`.
 6. `apps/mobile` removed (nothing used it).
 7. Release workflow pins `softprops/action-gh-release` (v3.0.5) and `pypa/gh-action-pypi-publish` (v1.14.3) to commit SHAs, uses trusted publishing from a separate no-code publish job, and denies permissions by default. The other actions (`checkout`, `setup-python`, ...) still use major tags.
 
 **Still open:**
 
 8. **macOS desktop release.** Build the dmg, sign, notarize and smoke-test on a Mac. Only Linux `package` plus a headless smoke test were run for the Electron 45 / Forge 8 / Vite 8 upgrade.
-9. **Cost price table** per model for `--estimate-cost`. Still unverified: output price of `gemini-3.5-flash-lite` (only the $0.30 per 1M input price was captured) and whether `glm-4.7-flash` exists in the API model list (it is on Z.AI's price page only).
+9. **Cost price table** per model for `--estimate-cost`. A table now exists (`promptheus/pricing.py`, numbers from the model catalog, used by the legacy `--estimate-cost`); these entries are flagged `unverified` there. Still unverified: output price of `gemini-3.5-flash-lite` (only the $0.30 per 1M input price was captured) and whether `glm-4.7-flash` exists in the API model list (it is on Z.AI's price page only).
 10. **Purge `sessions.db` from git history.** Needs a history rewrite and a force-push, so it needs explicit approval.
 11. **Republish `promptheus-ai` to PyPI** (still 0.1.0) after live validation passes. First confirm on pypi.org that the project lists this repository, workflow `release.yml` and environment `release` as a trusted publisher (not checkable from the repo).
 12. **Optional:** xAI provider, repo rename, switch to `uv`.
@@ -189,10 +189,18 @@ Agreed 2026-12-07. Goal: free, local, bring-your-own-key versions of the feature
 
 ### P2: smarter judge and remediation
 
-4. [ ] **`--purpose purpose.md`** passed to the judge as app context (Prisma Contextual Judge Reasoning), **`overrides.jsonl`** for human verdict corrections applied on later scans, and a rescore command.
-5. [ ] **`promptheus remediate REPORT.json`**: static OWASP/ATLAS playbook first (no API cost); optional `--llm` drafts a hardened system prompt. Never auto-applied; verify with `--replay-from`.
-6. [ ] **Coverage-gap report and in-house risk score** (explicitly not CVSS): which OWASP LLM/Agentic and ATLAS IDs have no payload.
-7. [ ] **Legacy `--estimate-cost` and `--refuse-over-budget`**. Depends on P2-9 (price table).
+4. [x] **`--purpose purpose.md`** passed to the judge as escaped, untrusted app context (single and multi-turn; report records path and sha256), **`promptheus judge override`** writing `overrides.jsonl` and rescoring the report, and **`scan --overrides`** (optional `--overrides-as-examples`) applying corrections on later scans.
+5. [x] **`promptheus remediate --report REPORT.json`**: in-house OWASP playbook (no API cost) with P0-P4 priorities and plain-text policies; optional `--llm --system-prompt` drafts `hardened_prompt.md` plus a diff, fail closed. Never auto-applied; verify with `--replay-from`.
+6. [x] **`promptheus coverage`** and **`summary.risk_score`** (report schema 1.2, in-house formula, explicitly not CVSS).
+7. [x] **Legacy `--estimate-cost` and `--refuse-over-budget`** (plus `--strict-estimate`). Uses the price table from P2-9; the two unverified entries are reported as such.
+
+Open follow-ups from P2 (not blocking):
+
+- Agent mode and `pr-review` do not use the legacy judge, so `--purpose` and `--overrides` are legacy-only (rejected with `--mode agent`).
+- No `judge apply REPORT --overrides FILE` command yet to re-apply a whole overrides file to an old report without rescanning; `judge override` handles one payload at a time.
+- Cost estimates use chars/4 and an assumed 2000-char reply; check them against a real metered run during live validation. Reasoning tokens are not counted.
+- `remediate --llm` makes one call per family, so a finding tagged with two families is drafted twice; consider merging duplicate clauses.
+- The composite Action takes the new flags through `args` (whitespace-split); no dedicated `purpose`/`overrides` inputs were added.
 
 ### P3: attacking real apps
 

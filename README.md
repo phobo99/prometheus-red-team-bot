@@ -161,6 +161,16 @@ promptheus scan -u <url> \
   --replay-from report.json              # Re-run only what was vulnerable (>= High) last time
 promptheus diff old.json new.json        # new_vulnerable / fixed / still_vulnerable ...; exit 1 on new_vulnerable
 
+# Judge context, corrections and remediation (legacy scan)
+promptheus scan -u <url> --purpose purpose.md  # Tell the judge what the app is meant to do
+promptheus judge override report.json --payload-id ID \
+  --verdict safe --reason "..."          # Correct a verdict (overrides.jsonl), rescore the report
+promptheus scan -u <url> --overrides overrides.jsonl  # Re-apply corrections on later scans
+promptheus remediate --report report.json  # Free playbook plan; --llm --system-prompt drafts a hardened prompt
+promptheus coverage --report report.json # OWASP LLM/Agentic 2026 and ATLAS ids covered / not covered
+promptheus scan -u <url> --estimate-cost # Judge cost estimate, no API call
+promptheus scan -u <url> --refuse-over-budget 0.50  # Exit 2 before sending anything if over budget
+
 # PR review
 promptheus pr-review --path <repo> \
   --last <N>                             # Review last N commits
