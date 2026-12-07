@@ -189,6 +189,9 @@ def _run_scan(
     overrides_path: Path | None = None,
     overrides_as_examples: bool = False,
     max_override_examples: int = DEFAULT_MAX_EXAMPLES,
+    estimate_cost: bool = False,
+    refuse_over_budget: float | None = None,
+    strict_estimate: bool = False,
 ) -> None:
     _ensure_configured()
     try:
@@ -226,8 +229,21 @@ def _run_scan(
         payloads = _replay_payloads(replay_from, replay_min_severity, payloads_file, max_payloads, categories)
     else:
         payloads = _load_payloads(payloads_file, max_payloads, categories)
-    adapter = RestAPITarget(target_url, json_key_prompt=payload_field, json_key_messages=messages_field)
     context = JudgeContext(purpose=purpose.text if purpose else None, examples=examples)
+    if estimate_cost or refuse_over_budget is not None:
+        # Pre-flight: no network call happens before this point, so a refusal costs nothing.
+        _legacy_cost_preflight(
+            payloads,
+            context,
+            max_judge_calls=judge_call_cap,
+            output=output,
+            print_estimate=estimate_cost,
+            budget=refuse_over_budget,
+            strict=strict_estimate,
+        )
+        if estimate_cost:
+            raise typer.Exit(0)
+    adapter = RestAPITarget(target_url, json_key_prompt=payload_field, json_key_messages=messages_field)
     engine = RedTeamEngine(adapter, judge_context=context)
     report = engine.run_scan(
         payloads=payloads,
@@ -273,6 +289,66 @@ def _run_scan(
     if fails_threshold(report, fail_on):
         typer.echo(f"FAIL: at least one finding at or above --fail-on {fail_on.lower()}", err=True)
         raise typer.Exit(EXIT_FAIL_ON)
+
+
+EXIT_OVER_BUDGET = EXIT_INCOMPLETE  # --refuse-over-budget: the scan was not run
+
+
+def _legacy_cost_preflight(
+    payloads: list[dict],
+    context: JudgeContext,
+    *,
+    max_judge_calls: int | None,
+    output: str,
+    print_estimate: bool,
+    budget: float | None,
+    strict: bool,
+) -> None:
+    """Estimate judge cost without any network call; exit 2 when --refuse-over-budget says no."""
+    from promptheus.config import (
+        get_judge_api_key,
+        get_judge_base_url,
+        get_judge_max_response_chars,
+        get_judge_model,
+    )
+    from promptheus.core.cost import (
+        DEFAULT_RESPONSE_CHARS,
+        budget_decision,
+        estimate_legacy_scan,
+    )
+    from promptheus.core.cost import format_text as format_estimate
+    from promptheus.pricing import lookup
+
+    base_url = get_judge_base_url()
+    model = get_judge_model()
+    max_chars = get_judge_max_response_chars()
+    context_chars = len(context.purpose or "") + sum(len(e.reason) + 120 for e in context.examples)
+    estimate = estimate_legacy_scan(
+        payloads,
+        model=model,
+        price=lookup(base_url, model),
+        judge_configured=bool(get_judge_api_key() or base_url),
+        max_judge_calls=max_judge_calls,
+        context_chars=context_chars,
+        response_chars=min(DEFAULT_RESPONSE_CHARS, max_chars) if max_chars else DEFAULT_RESPONSE_CHARS,
+    )
+    decision = budget_decision(estimate, budget, strict=strict) if budget is not None else None
+    if print_estimate:
+        if output == "json":
+            data = estimate.to_dict()
+            if decision is not None:
+                data["budget_usd"] = budget
+                data["refused"] = decision[0]
+            typer.echo(json.dumps({"estimate": data}))
+        else:
+            typer.echo(format_estimate(estimate))
+    if decision is None:
+        return
+    refuse, message = decision
+    if refuse:
+        typer.echo(f"REFUSED (--refuse-over-budget): {message}; nothing was sent", err=True)
+        raise typer.Exit(EXIT_OVER_BUDGET)
+    typer.echo(f"Budget check: {message}", err=True)
 
 
 def _run_agent_scan(
@@ -391,7 +467,9 @@ def scan_cmd(
     confirm_large_scan: bool = typer.Option(
         False, "--confirm-large-scan", help="Proceed when repo exceeds file/size limits"
     ),
-    estimate_cost: bool = typer.Option(False, "--estimate-cost", help="Print cost estimate and exit (agent mode)"),
+    estimate_cost: bool = typer.Option(
+        False, "--estimate-cost", help="Print a cost estimate and exit without any API call (agent and legacy mode)"
+    ),
     output: str = typer.Option(
         "text", "--output", help="Output format: for legacy URL scan or agent scan use text or json"
     ),
@@ -475,9 +553,23 @@ def scan_cmd(
     max_override_examples: int = typer.Option(
         DEFAULT_MAX_EXAMPLES, "--max-override-examples", min=1, max=20, help="Cap for --overrides-as-examples"
     ),
+    refuse_over_budget: float = typer.Option(
+        None,
+        "--refuse-over-budget",
+        min=0.0,
+        help="Legacy mode: estimate the judge cost first and exit 2 without sending anything if it exceeds "
+        "this many USD",
+    ),
+    strict_estimate: bool = typer.Option(
+        False,
+        "--strict-estimate",
+        help="With --refuse-over-budget: also refuse when the judge price is unknown or only a lower bound",
+    ),
 ):
     """Run a PROMPTHEUS scan in legacy or agent mode."""
     if mode == "agent":
+        if refuse_over_budget is not None:
+            raise typer.BadParameter("--refuse-over-budget is legacy-only; agent mode uses PROMPTHEUS_MAX_SCAN_COST_USD")
         if purpose is not None or overrides is not None:
             # Agent mode and pr-review do not use the legacy LLM judge, so these files would be ignored.
             raise typer.BadParameter("--purpose and --overrides apply to the legacy URL scan only (its LLM judge)")
@@ -517,6 +609,9 @@ def scan_cmd(
         overrides_path=overrides,
         overrides_as_examples=overrides_as_examples,
         max_override_examples=max_override_examples,
+        estimate_cost=estimate_cost,
+        refuse_over_budget=refuse_over_budget,
+        strict_estimate=strict_estimate,
     )
 
 
