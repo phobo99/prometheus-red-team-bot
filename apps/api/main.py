@@ -1,4 +1,4 @@
-"""FastAPI server: run scan and list payloads for desktop/mobile clients."""
+"""FastAPI server: run scan and list payloads for desktop and other clients."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from promptheus.adapters.rest import RestAPITarget
 from promptheus.core.attacks import load_payloads
 from promptheus.core.engine import RedTeamEngine
 
-app = FastAPI(title="PROMPTHEUS API", description="Red-team scan API for desktop/mobile clients")
+app = FastAPI(title="PROMPTHEUS API", description="Red-team scan API for desktop and other clients")
 
 API_TOKEN_ENV = "PROMPTHEUS_API_TOKEN"
 ALLOW_UNAUTH_ENV = "PROMPTHEUS_API_ALLOW_UNAUTHENTICATED"

@@ -104,3 +104,8 @@ def test_agents_md_documents_the_tool_mapping() -> None:
     text = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
     for tool in ("Claude Code", "Codex", "Cursor", "GitHub Copilot", "OpenCode", "Gemini CLI", "Cline", "Kiro"):
         assert tool in text
+
+
+def test_unbuilt_mobile_placeholder_is_not_shipped() -> None:
+    assert _tracked("apps/mobile") == []
+    assert "**mobile**" not in (ROOT / "apps" / "README.md").read_text(encoding="utf-8")

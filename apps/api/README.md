@@ -1,6 +1,6 @@
 # API app
 
-HTTP API for desktop and mobile clients: run scan, list payloads, get report as JSON.
+HTTP API for desktop and other clients: run scan, list payloads, get report as JSON.
 
 **Run:** bind to localhost by default. Do not expose this server on `0.0.0.0` unless you also set a bearer token.
 
