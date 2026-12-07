@@ -1,5 +1,5 @@
-"""Target adapters (Local, REST, Slack)."""
+"""Target adapters (Local, REST, request template, OpenAI-compatible chat, Slack)."""
 
-from .base import Message, TargetAdapter
+from .base import Message, TargetAdapter, TargetResponse
 
-__all__ = ["Message", "TargetAdapter"]
+__all__ = ["Message", "TargetAdapter", "TargetResponse"]

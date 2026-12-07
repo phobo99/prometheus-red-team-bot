@@ -49,7 +49,7 @@ def test_summary_has_risk_score_and_counts() -> None:
         _r("c", False, "Error", owasp=["LLM02:2026"], status=STATUS_ERROR),
     ])
     data = json.loads(report.to_json())
-    assert data["schema_version"] == REPORT_SCHEMA_VERSION == "1.2"
+    assert data["schema_version"] == REPORT_SCHEMA_VERSION == "1.3"
     summary = data["summary"]
     assert summary["risk_score"] == 50 and summary["risk_score_basis"] == "partial"
     assert summary["by_owasp"] == {"LLM01:2026": {"tested": 2, "vulnerable": 1}}  # errors are not "tested"

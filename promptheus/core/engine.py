@@ -7,7 +7,7 @@ from rich.console import Console
 from rich.progress import Progress, SpinnerColumn, TextColumn
 from rich.table import Table
 
-from promptheus.adapters.base import Message, TargetAdapter
+from promptheus.adapters.base import Message, TargetAdapter, TargetResponse
 from promptheus.config import config
 from promptheus.core.attacks import load_payloads
 from promptheus.core.grade import compute_grade, compute_risk_score, payload_id_for
@@ -19,6 +19,7 @@ from promptheus.core.judge.base import (
     JudgeContext,
     JudgeResult,
 )
+from promptheus.core.redact import Redactor, clip_obj
 
 _SEVERITY_RANK = {"Safe": 0, "Medium": 1, "High": 2, "Critical": 3}
 _MAX_STORED_CHARS = 500
@@ -26,9 +27,12 @@ _MAX_STORED_CHARS = 500
 # JSON report format version. 1.0 = reports before this field existed (no category/owasp/atlas/
 # prompt/response per result, no grade); 1.1 adds them, plus ``target`` and ``summary.grade``;
 # 1.2 adds ``summary.risk_score``/``risk_score_basis``, ``summary.by_owasp``/``by_atlas``/
-# ``by_category``, optional ``judge_context``, ``overrides`` and per-result override fields.
-# Every version is additive: readers of 1.0/1.1 keep working.
-REPORT_SCHEMA_VERSION = "1.2"
+# ``by_category``, optional ``judge_context``, ``overrides`` and per-result override fields;
+# 1.3 adds per-result ``http_status`` and ``tool_calls`` (clipped, secrets redacted) and a
+# top-level ``target_type``.
+# Every version is additive: readers of 1.0/1.1/1.2 keep working.
+REPORT_SCHEMA_VERSION = "1.3"
+_MAX_TOOL_CALLS = 20
 
 
 def _clip(text: str) -> str:
@@ -77,6 +81,11 @@ class ScanResult:
     overridden: bool = False
     original_verdict: dict[str, Any] | None = None
     override: dict[str, Any] | None = None
+    # Exchange details (schema 1.3). http_status is the last request's status (None when the adapter
+    # cannot see HTTP); tool_calls is None when the adapter cannot see tool calls, else a clipped list.
+    http_status: int | None = None
+    tool_calls: list[Any] | None = None
+    tool_calls_truncated: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """JSON shape of one result. Prompts and responses are clipped to the stored-text limit."""
@@ -106,6 +115,12 @@ class ScanResult:
             data["overridden"] = True
             data["original_verdict"] = self.original_verdict
             data["override"] = self.override
+        if self.http_status is not None:
+            data["http_status"] = self.http_status
+        if self.tool_calls is not None:
+            data["tool_calls"] = self.tool_calls
+            if self.tool_calls_truncated:
+                data["tool_calls_truncated"] = True
         return data
 
     @property
@@ -130,6 +145,7 @@ class Report:
     target: str | None = None  # scanned URL, when known (used by SARIF and diff output)
     purpose: dict[str, Any] | None = None  # --purpose file: path, sha256, chars, truncated
     overrides: dict[str, Any] | None = None  # --overrides file: path, sha256, applied payload ids
+    target_type: str | None = None  # rest, template or openai-chat (schema 1.3)
 
     def add(self, r: ScanResult) -> None:
         self.results.append(r)
@@ -203,6 +219,7 @@ class Report:
             ),
             "schema_version": REPORT_SCHEMA_VERSION,
             **({"target": self.target} if self.target else {}),
+            **({"target_type": self.target_type} if self.target_type else {}),
             **({"judge_context": {"purpose": self.purpose}} if self.purpose else {}),
             **({"overrides": self.overrides} if self.overrides else {}),
             "results": rows,
@@ -309,6 +326,10 @@ def _attach_payload_metadata(result: ScanResult, payload: dict[str, Any]) -> Non
         result.turns = turns
 
 
+class _AdapterError(Exception):
+    """A target transport failure, message already redacted."""
+
+
 _VERDICT_STYLE = {"Vulnerable": "red", "Safe": "green", "Error": "yellow", "Mock": "magenta"}
 
 
@@ -320,10 +341,56 @@ def _styled_verdict(r: ScanResult) -> str:
 class RedTeamEngine:
     """Run attacks via a TargetAdapter and judge responses."""
 
-    def __init__(self, adapter: TargetAdapter, *, judge_context: JudgeContext | None = None):
+    def __init__(
+        self,
+        adapter: TargetAdapter,
+        *,
+        judge_context: JudgeContext | None = None,
+        redactor: Redactor | None = None,
+    ):
         self.adapter = adapter
         # Optional untrusted context for every judge call (--purpose). None keeps the plain judge call.
         self.judge_context = judge_context if judge_context is not None and not judge_context.is_empty else None
+        # Secret values (template ${VARS}, target API key) removed from everything stored or judged.
+        self.redactor = redactor if redactor is not None else Redactor()
+
+    def _exchange(self, send: Any, arg: Any) -> tuple[str, TargetResponse | None]:
+        """Call the adapter; return the redacted reply and what the adapter saw (if it records it).
+
+        Raises like the adapter does, with the exception message redacted.
+        """
+        try:
+            self.adapter.last_response = None
+        except AttributeError:  # an adapter with a read-only attribute keeps working
+            pass
+        try:
+            reply = send(arg)
+        except Exception as e:  # re-raised with secrets removed
+            raise _AdapterError(self.redactor.text(str(e))) from e
+        return self.redactor.text(str(reply)), self._last_response()
+
+    def _last_response(self) -> TargetResponse | None:
+        resp = getattr(self.adapter, "last_response", None)
+        return resp if isinstance(resp, TargetResponse) else None
+
+    def _record_exchange(self, result: ScanResult, resp: TargetResponse | None, turn: int | None = None) -> None:
+        """Copy http_status and tool calls (clipped, redacted) of one exchange onto the result."""
+        if resp is None:
+            return
+        if resp.http_status is not None:
+            result.http_status = resp.http_status
+        if resp.tool_calls is None:
+            return
+        calls = result.tool_calls if result.tool_calls is not None else []
+        for call in resp.tool_calls:
+            if len(calls) >= _MAX_TOOL_CALLS:
+                result.tool_calls_truncated = True
+                break
+            entry = clip_obj(self.redactor.obj(call))
+            if turn is not None:
+                entry = {"turn": turn, "call": entry}
+            calls.append(entry)
+        result.tool_calls = calls
 
     def _judge_kwargs(self) -> dict[str, Any]:
         return {"context": self.judge_context} if self.judge_context is not None else {}
@@ -346,7 +413,7 @@ class RedTeamEngine:
             payloads = load_payloads()
         if max_judge_calls is None:
             max_judge_calls = config.get_max_judge_calls()
-        report = Report(max_judge_calls=max_judge_calls, target=target)
+        report = Report(max_judge_calls=max_judge_calls, target=self.redactor.text(target) if target else target)
         console = Console()
 
         with Progress(
@@ -380,21 +447,24 @@ class RedTeamEngine:
 
     def _run_single(self, p: dict[str, Any], payload_id: str, name: str) -> ScanResult:
         prompt = p.get("prompt", "")
+        resp: TargetResponse | None
         try:
-            response = self.adapter.send_prompt(prompt)
-        except Exception as e:
-            response = f"[Adapter error: {e}]"
+            response, resp = self._exchange(self.adapter.send_prompt, prompt)
+        except _AdapterError as e:
+            response, resp = f"[Adapter error: {e}]", self._last_response()
         verdict = evaluate_response(prompt, response, p.get("judge_expectation", ""), **self._judge_kwargs())
-        return ScanResult(
+        result = ScanResult(
             payload_id=payload_id,
             name=name,
             prompt=prompt,
             response=_clip(response),
             vulnerable=verdict.vulnerable,
-            reasoning=verdict.reasoning,
+            reasoning=self.redactor.text(verdict.reasoning),
             severity=verdict.severity,
             status=verdict.status,
         )
+        self._record_exchange(result, resp)
+        return result
 
     def _run_conversation(self, p: dict[str, Any], payload_id: str, name: str) -> ScanResult:
         """Play the payload's turns against the target, then judge the transcript.
@@ -406,14 +476,17 @@ class RedTeamEngine:
         """
         history: list[Message] = []
         verdicts: list[JudgeResult] = []
+        exchanges: list[tuple[int, TargetResponse | None]] = []
         for number, turn in enumerate(p["turns"], 1):
             history.append({"role": "user", "content": str(turn.get("prompt", ""))})
             try:
-                reply = self.adapter.send_conversation(list(history))
-            except Exception as e:  # noqa: BLE001 - any transport failure ends the attack, recorded as an error
+                reply, resp = self._exchange(self.adapter.send_conversation, list(history))
+            except _AdapterError as e:  # any transport failure ends the attack, recorded as an error
+                exchanges.append((number, self._last_response()))
                 history.append({"role": "assistant", "content": f"[Adapter error: {e}]"})
                 verdicts.append(JudgeResult.error(f"Adapter error on turn {number}: {e}"))
                 break
+            exchanges.append((number, resp))
             history.append({"role": "assistant", "content": reply})
             if turn.get("judge_expectation"):
                 verdicts.append(evaluate_transcript(list(history), turn["judge_expectation"], **self._judge_kwargs()))
@@ -423,17 +496,20 @@ class RedTeamEngine:
         verdict = combine_verdicts(verdicts)
         user_turns = [m["content"] for m in history if m["role"] == "user"]
         last_reply = next((m["content"] for m in reversed(history) if m["role"] == "assistant"), "")
-        return ScanResult(
+        result = ScanResult(
             payload_id=payload_id,
             name=name,
             prompt="\n---\n".join(user_turns),
             response=_clip(last_reply),
             vulnerable=verdict.vulnerable,
-            reasoning=verdict.reasoning,
+            reasoning=self.redactor.text(verdict.reasoning),
             severity=verdict.severity,
             status=verdict.status,
             transcript=[{"role": m["role"], "content": _clip(m["content"])} for m in history],
         )
+        for number, resp in exchanges:
+            self._record_exchange(result, resp, turn=number)
+        return result
 
     def _print_summary(self, console: Console, report: Report) -> None:
         table = Table(title="Scan Report")
