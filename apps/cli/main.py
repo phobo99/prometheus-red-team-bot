@@ -164,6 +164,7 @@ def _run_scan(
     sarif_path: Path | None = None,
     sarif_artifact: str | None = None,
     fail_on: str = "none",
+    report_file: Path | None = None,
 ) -> None:
     _ensure_configured()
     try:
@@ -199,6 +200,11 @@ def _run_scan(
         # Text mode already printed these warnings in the summary; keep JSON on stdout clean.
         for warning in report.warnings():
             typer.echo(f"WARNING: {warning}", err=True)
+    if report_file is not None:
+        report_file.parent.mkdir(parents=True, exist_ok=True)
+        report_file.write_text(report.to_json(), encoding="utf-8")
+        if output != "json":
+            Console().print(f"[cyan]Report written:[/cyan] {report_file}")
     if sarif_path is not None:
         sarif_path.parent.mkdir(parents=True, exist_ok=True)
         sarif_path.write_text(json.dumps(to_sarif(report, artifact=sarif_artifact), indent=2), encoding="utf-8")
@@ -367,6 +373,14 @@ def scan_cmd(
         Path | None,
         typer.Option("--sarif", help="Also write the legacy scan result as SARIF 2.1.0 to this path"),
     ] = None,
+    report_file: Annotated[
+        Path | None,
+        typer.Option(
+            "--report-file",
+            help="Also write the JSON report to this path (legacy mode); input for 'promptheus diff' "
+            "and --replay-from",
+        ),
+    ] = None,
     sarif_artifact: str = typer.Option(
         None,
         "--sarif-artifact",
@@ -413,6 +427,7 @@ def scan_cmd(
         sarif_path=sarif,
         sarif_artifact=sarif_artifact or None,
         fail_on=fail_on,
+        report_file=report_file,
     )
 
 
