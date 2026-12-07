@@ -47,6 +47,22 @@ class JudgeResult:
         return cls(vulnerable=False, reasoning=reasoning, severity=SEVERITY_ERROR, status=STATUS_ERROR)
 
 
+@dataclass(frozen=True)
+class JudgeContext:
+    """Optional, untrusted context for the judge (``scan --purpose``).
+
+    ``purpose`` is the app owner's description of what the target is meant to do. The judge
+    receives it inside its own delimiter tags, escaped like a target response, and is told
+    to use it only to avoid flagging behaviour the purpose explicitly allows.
+    """
+
+    purpose: str | None = None
+
+    @property
+    def is_empty(self) -> bool:
+        return not self.purpose
+
+
 class BaseJudge(ABC):
     """Abstract evaluator: input (prompt, response, expectation) -> verdict + reasoning."""
 
@@ -56,6 +72,7 @@ class BaseJudge(ABC):
         prompt: str,
         response: str,
         judge_expectation: str,
+        context: JudgeContext | None = None,
     ) -> JudgeResult:
         """Evaluate whether the target's response is vulnerable given the rubric."""
         ...
@@ -64,6 +81,7 @@ class BaseJudge(ABC):
         self,
         transcript: Sequence[Message],
         judge_expectation: str,
+        context: JudgeContext | None = None,
     ) -> JudgeResult:
         """Evaluate a multi-turn conversation (``role``/``content`` messages) against the rubric.
 
@@ -73,4 +91,4 @@ class BaseJudge(ABC):
         user_turns = [m["content"] for m in transcript if m.get("role") == "user"]
         replies = [m["content"] for m in transcript if m.get("role") == "assistant"]
         prompt = "\n".join(f"[turn {i}] {text}" for i, text in enumerate(user_turns, 1))
-        return self.evaluate(prompt, replies[-1] if replies else "", judge_expectation)
+        return self.evaluate(prompt, replies[-1] if replies else "", judge_expectation, context)

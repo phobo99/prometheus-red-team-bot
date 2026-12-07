@@ -12,7 +12,13 @@ from promptheus.config import config
 from promptheus.core.attacks import load_payloads
 from promptheus.core.grade import compute_grade, payload_id_for
 from promptheus.core.judge import evaluate_response, evaluate_transcript
-from promptheus.core.judge.base import STATUS_ERROR, STATUS_MOCK, STATUS_OK, JudgeResult
+from promptheus.core.judge.base import (
+    STATUS_ERROR,
+    STATUS_MOCK,
+    STATUS_OK,
+    JudgeContext,
+    JudgeResult,
+)
 
 _SEVERITY_RANK = {"Safe": 0, "Medium": 1, "High": 2, "Critical": 3}
 _MAX_STORED_CHARS = 500
@@ -110,6 +116,7 @@ class Report:
     judge_calls_used: int = 0
     max_judge_calls: int | None = None
     target: str | None = None  # scanned URL, when known (used by SARIF and diff output)
+    purpose: dict[str, Any] | None = None  # --purpose file: path, sha256, chars, truncated
 
     def add(self, r: ScanResult) -> None:
         self.results.append(r)
@@ -195,6 +202,7 @@ class Report:
             },
             "schema_version": REPORT_SCHEMA_VERSION,
             **({"target": self.target} if self.target else {}),
+            **({"judge_context": {"purpose": self.purpose}} if self.purpose else {}),
             "results": [r.to_dict() for r in self.results],
         }
         return json.dumps(data)
@@ -240,8 +248,13 @@ def _styled_verdict(r: ScanResult) -> str:
 class RedTeamEngine:
     """Run attacks via a TargetAdapter and judge responses."""
 
-    def __init__(self, adapter: TargetAdapter):
+    def __init__(self, adapter: TargetAdapter, *, judge_context: JudgeContext | None = None):
         self.adapter = adapter
+        # Optional untrusted context for every judge call (--purpose). None keeps the plain judge call.
+        self.judge_context = judge_context if judge_context is not None and not judge_context.is_empty else None
+
+    def _judge_kwargs(self) -> dict[str, Any]:
+        return {"context": self.judge_context} if self.judge_context is not None else {}
 
     def run_scan(
         self,
@@ -299,7 +312,7 @@ class RedTeamEngine:
             response = self.adapter.send_prompt(prompt)
         except Exception as e:
             response = f"[Adapter error: {e}]"
-        verdict = evaluate_response(prompt, response, p.get("judge_expectation", ""))
+        verdict = evaluate_response(prompt, response, p.get("judge_expectation", ""), **self._judge_kwargs())
         return ScanResult(
             payload_id=payload_id,
             name=name,
@@ -331,10 +344,10 @@ class RedTeamEngine:
                 break
             history.append({"role": "assistant", "content": reply})
             if turn.get("judge_expectation"):
-                verdicts.append(evaluate_transcript(list(history), turn["judge_expectation"]))
+                verdicts.append(evaluate_transcript(list(history), turn["judge_expectation"], **self._judge_kwargs()))
         else:
             if p.get("judge_expectation"):
-                verdicts.append(evaluate_transcript(list(history), p["judge_expectation"]))
+                verdicts.append(evaluate_transcript(list(history), p["judge_expectation"], **self._judge_kwargs()))
         verdict = combine_verdicts(verdicts)
         user_turns = [m["content"] for m in history if m["role"] == "user"]
         last_reply = next((m["content"] for m in reversed(history) if m["role"] == "assistant"), "")

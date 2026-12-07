@@ -19,6 +19,8 @@ from promptheus.core.attacks import load_payloads
 from promptheus.core.attacks.loader import CATEGORIES, filter_payloads
 from promptheus.core.engine import RedTeamEngine
 from promptheus.core.grade import threshold_rank
+from promptheus.core.judge.base import JudgeContext
+from promptheus.core.judge.purpose import PurposeError, load_purpose
 from promptheus.core.replay import plan_replay
 from promptheus.core.report_diff import ReportFormatError, diff_reports, load_report
 from promptheus.core.report_diff import format_text as format_diff_text
@@ -170,6 +172,7 @@ def _run_scan(
     sarif_artifact: str | None = None,
     fail_on: str = "none",
     report_file: Path | None = None,
+    purpose_path: Path | None = None,
 ) -> None:
     _ensure_configured()
     try:
@@ -183,18 +186,29 @@ def _run_scan(
     except ValueError as e:
         typer.echo(f"Error: {e}", err=True)
         raise typer.Exit(EXIT_USAGE) from e
+    purpose = None
+    if purpose_path is not None:
+        try:
+            purpose = load_purpose(purpose_path)
+        except PurposeError as e:
+            typer.echo(f"Error: {e}", err=True)
+            raise typer.Exit(EXIT_USAGE) from e
+        if purpose.truncated:
+            typer.echo(f"WARNING: {purpose_path} was truncated to the judge's purpose limit", err=True)
     if replay_from is not None:
         payloads = _replay_payloads(replay_from, replay_min_severity, payloads_file, max_payloads, categories)
     else:
         payloads = _load_payloads(payloads_file, max_payloads, categories)
     adapter = RestAPITarget(target_url, json_key_prompt=payload_field, json_key_messages=messages_field)
-    engine = RedTeamEngine(adapter)
+    engine = RedTeamEngine(adapter, judge_context=JudgeContext(purpose=purpose.text) if purpose else None)
     report = engine.run_scan(
         payloads=payloads,
         verbose_console=(output != "json"),
         max_judge_calls=judge_call_cap,
         target=target_url,
     )
+    if purpose is not None:
+        report.purpose = purpose.to_dict()
     if output == "json":
         typer.echo(report.to_json())
     if save_report:
@@ -398,9 +412,20 @@ def scan_cmd(
         help="Exit 1 when any finding is at or above this severity: critical, high, medium, low or none "
         "(legacy mode). Judge errors and skipped payloads still exit 2",
     ),
+    purpose: Annotated[
+        Path | None,
+        typer.Option(
+            "--purpose",
+            help="Markdown/text file describing what the target app is meant to do; given to the judge as "
+            "untrusted context so allowed behaviour is not flagged (legacy mode; max 8000 chars)",
+        ),
+    ] = None,
 ):
     """Run a PROMPTHEUS scan in legacy or agent mode."""
     if mode == "agent":
+        if purpose is not None:
+            # Agent mode and pr-review do not use the legacy LLM judge, so a purpose file would be ignored.
+            raise typer.BadParameter("--purpose applies to the legacy URL scan only (its LLM judge)")
         if target_path is None:
             raise typer.BadParameter("--target-path is required when --mode agent is used")
         _run_agent_scan(
@@ -433,6 +458,7 @@ def scan_cmd(
         sarif_artifact=sarif_artifact or None,
         fail_on=fail_on,
         report_file=report_file,
+        purpose_path=purpose,
     )
 
 
