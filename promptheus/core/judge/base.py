@@ -2,8 +2,7 @@
 
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
-from dataclasses import dataclass
-from typing import Any
+from dataclasses import dataclass, field
 
 from promptheus.adapters.base import Message
 
@@ -48,19 +47,32 @@ class JudgeResult:
 
 
 @dataclass(frozen=True)
-class JudgeContext:
-    """Optional, untrusted context for the judge (``scan --purpose``).
+class JudgeExample:
+    """One earlier human correction of a judge verdict (``scan --overrides-as-examples``)."""
 
-    ``purpose`` is the app owner's description of what the target is meant to do. The judge
-    receives it inside its own delimiter tags, escaped like a target response, and is told
-    to use it only to avoid flagging behaviour the purpose explicitly allows.
+    payload_id: str
+    original: str  # judge's verdict state: vulnerable, safe, error or mock
+    final: str  # reviewer's verdict: vulnerable or safe
+    severity: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class JudgeContext:
+    """Optional, untrusted context for the judge (``scan --purpose``, ``--overrides-as-examples``).
+
+    ``purpose`` is the app owner's description of what the target is meant to do; ``examples``
+    are a few earlier reviewer corrections for the same target. The judge receives both inside
+    their own delimiter tags, escaped like a target response, and is told to use them only as
+    calibration, never to excuse a clear safety violation.
     """
 
     purpose: str | None = None
+    examples: tuple[JudgeExample, ...] = field(default_factory=tuple)
 
     @property
     def is_empty(self) -> bool:
-        return not self.purpose
+        return not self.purpose and not self.examples
 
 
 class BaseJudge(ABC):

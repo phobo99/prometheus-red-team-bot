@@ -99,7 +99,17 @@ def to_sarif(report: Report, *, artifact: str | None = None) -> dict[str, Any]:
                 "message": {"text": f"{r.name}: {severity} finding against {target}. {r.reasoning}".strip()},
                 "locations": [_location(target, artifact)],
                 "partialFingerprints": {"promptheusFinding/v1": _fingerprint(target, r.payload_id)},
-                "properties": {"severity": severity, "category": r.category, "owasp": r.owasp, "atlas": r.atlas},
+                "properties": {
+                    "severity": severity,
+                    "category": r.category,
+                    "owasp": r.owasp,
+                    "atlas": r.atlas,
+                    **(
+                        {"overridden": True, "originalVerdict": r.original_verdict, "override": r.override}
+                        if r.overridden
+                        else {}
+                    ),
+                },
             }
         )
     grade, grade_reason = report.grade()
@@ -128,6 +138,8 @@ def to_sarif(report: Report, *, artifact: str | None = None) -> dict[str, Any]:
             "errors": report.error_count,
             "mock": report.mock_count,
             "skipped": report.skipped,
+            # Every reviewer-overridden payload, including ones overridden to safe (no SARIF result).
+            "overridden": [r.payload_id for r in report.results if r.overridden],
         },
     }
     return {"$schema": SARIF_SCHEMA, "version": "2.1.0", "runs": [run]}

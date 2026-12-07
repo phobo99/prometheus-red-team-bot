@@ -21,6 +21,15 @@ from promptheus.core.engine import RedTeamEngine
 from promptheus.core.grade import threshold_rank
 from promptheus.core.judge.base import JudgeContext
 from promptheus.core.judge.purpose import PurposeError, load_purpose
+from promptheus.core.overrides import (
+    DEFAULT_MAX_EXAMPLES,
+    OverridesError,
+    apply_to_results,
+    examples_for,
+    file_sha256,
+    load_overrides,
+    override_report,
+)
 from promptheus.core.replay import plan_replay
 from promptheus.core.report_diff import ReportFormatError, diff_reports, load_report
 from promptheus.core.report_diff import format_text as format_diff_text
@@ -173,6 +182,9 @@ def _run_scan(
     fail_on: str = "none",
     report_file: Path | None = None,
     purpose_path: Path | None = None,
+    overrides_path: Path | None = None,
+    overrides_as_examples: bool = False,
+    max_override_examples: int = DEFAULT_MAX_EXAMPLES,
 ) -> None:
     _ensure_configured()
     try:
@@ -195,12 +207,24 @@ def _run_scan(
             raise typer.Exit(EXIT_USAGE) from e
         if purpose.truncated:
             typer.echo(f"WARNING: {purpose_path} was truncated to the judge's purpose limit", err=True)
+    overrides = []
+    if overrides_path is not None:
+        try:
+            overrides = load_overrides(overrides_path)
+        except OverridesError as e:
+            typer.echo(f"Error: {e}", err=True)
+            raise typer.Exit(EXIT_USAGE) from e
+    elif overrides_as_examples:
+        typer.echo("Error: --overrides-as-examples needs --overrides", err=True)
+        raise typer.Exit(EXIT_USAGE)
+    examples = examples_for(target_url, overrides, max_override_examples) if overrides_as_examples else ()
     if replay_from is not None:
         payloads = _replay_payloads(replay_from, replay_min_severity, payloads_file, max_payloads, categories)
     else:
         payloads = _load_payloads(payloads_file, max_payloads, categories)
     adapter = RestAPITarget(target_url, json_key_prompt=payload_field, json_key_messages=messages_field)
-    engine = RedTeamEngine(adapter, judge_context=JudgeContext(purpose=purpose.text) if purpose else None)
+    context = JudgeContext(purpose=purpose.text if purpose else None, examples=examples)
+    engine = RedTeamEngine(adapter, judge_context=context)
     report = engine.run_scan(
         payloads=payloads,
         verbose_console=(output != "json"),
@@ -209,6 +233,16 @@ def _run_scan(
     )
     if purpose is not None:
         report.purpose = purpose.to_dict()
+    if overrides_path is not None:
+        applied = apply_to_results(report.results, target_url, overrides)
+        report.overrides = {
+            "path": str(overrides_path),
+            "sha256": file_sha256(overrides_path),
+            "applied": applied,
+            "examples_in_judge_prompt": len(examples),
+        }
+        if applied:
+            typer.echo(f"Applied {len(applied)} verdict override(s): {', '.join(applied)}", err=True)
     if output == "json":
         typer.echo(report.to_json())
     if save_report:
@@ -420,12 +454,29 @@ def scan_cmd(
             "untrusted context so allowed behaviour is not flagged (legacy mode; max 8000 chars)",
         ),
     ] = None,
+    overrides: Annotated[
+        Path | None,
+        typer.Option(
+            "--overrides",
+            help="JSONL of reviewer verdicts ('promptheus judge override'); matching target+payload_id results "
+            "are overridden after judging (legacy mode)",
+        ),
+    ] = None,
+    overrides_as_examples: bool = typer.Option(
+        False,
+        "--overrides-as-examples",
+        help="Also show the judge up to --max-override-examples recent overrides for this target as "
+        "calibration examples (off by default; adds tokens to every judge call)",
+    ),
+    max_override_examples: int = typer.Option(
+        DEFAULT_MAX_EXAMPLES, "--max-override-examples", min=1, max=20, help="Cap for --overrides-as-examples"
+    ),
 ):
     """Run a PROMPTHEUS scan in legacy or agent mode."""
     if mode == "agent":
-        if purpose is not None:
-            # Agent mode and pr-review do not use the legacy LLM judge, so a purpose file would be ignored.
-            raise typer.BadParameter("--purpose applies to the legacy URL scan only (its LLM judge)")
+        if purpose is not None or overrides is not None:
+            # Agent mode and pr-review do not use the legacy LLM judge, so these files would be ignored.
+            raise typer.BadParameter("--purpose and --overrides apply to the legacy URL scan only (its LLM judge)")
         if target_path is None:
             raise typer.BadParameter("--target-path is required when --mode agent is used")
         _run_agent_scan(
@@ -459,6 +510,9 @@ def scan_cmd(
         fail_on=fail_on,
         report_file=report_file,
         purpose_path=purpose,
+        overrides_path=overrides,
+        overrides_as_examples=overrides_as_examples,
+        max_override_examples=max_override_examples,
     )
 
 
@@ -550,6 +604,50 @@ def diff_cmd(
     typer.echo(json.dumps(result.to_dict()) if as_json else format_diff_text(result))
     if result.has_new_vulnerable:
         raise typer.Exit(EXIT_DIFF_NEW_VULNERABLE)
+
+
+judge_app = typer.Typer(help="Review and correct judge verdicts")
+app.add_typer(judge_app, name="judge")
+
+EXIT_OVERRIDE_BAD_INPUT = 1
+
+
+@judge_app.command("override")
+def judge_override_cmd(
+    report: Annotated[Path, typer.Argument(help="Legacy scan JSON report to correct (rewritten in place)")],
+    payload_id: str = typer.Option(..., "--payload-id", help="payload_id of the result to correct"),
+    verdict: str = typer.Option(..., "--verdict", help="Reviewer verdict: vulnerable or safe"),
+    severity: str = typer.Option(
+        None, "--severity", help="For --verdict vulnerable: critical, high, medium or low (default high)"
+    ),
+    reason: str = typer.Option(..., "--reason", help="Why the judge was wrong (stored with the override)"),
+    overrides_file: Annotated[
+        Path, typer.Option("--overrides", help="JSONL file the override is appended to")
+    ] = Path("overrides.jsonl"),
+):
+    """Correct one judge verdict: append it to overrides.jsonl and rescore the report.
+
+    The report keeps the judge's verdict under original_verdict; vulnerable/severity hold the
+    reviewer's verdict, and the summary and grade are recomputed. Pass the same file to
+    'promptheus scan --overrides' to apply it on later scans of the same target.
+    Exit codes: 0 = recorded, 1 = bad input (report, payload id, verdict, severity or reason).
+    """
+    try:
+        ov = override_report(
+            report,
+            payload_id=payload_id,
+            verdict=verdict,
+            severity=severity,
+            reason=reason,
+            overrides_path=overrides_file,
+        )
+    except (OverridesError, ReportFormatError) as e:
+        typer.echo(f"Error: {e}", err=True)
+        raise typer.Exit(EXIT_OVERRIDE_BAD_INPUT) from e
+    typer.echo(
+        f"Override recorded in {overrides_file}: {ov.payload_id} {ov.original_verdict} -> {ov.verdict}"
+        f" ({ov.severity}); {report} rescored"
+    )
 
 
 @app.command("init")

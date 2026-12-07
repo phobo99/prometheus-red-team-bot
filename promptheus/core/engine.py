@@ -69,6 +69,11 @@ class ScanResult:
     atlas: list[str] = field(default_factory=list)
     judge_expectation: str | None = None  # payload-level rubric, kept so --replay-from can rebuild it
     turns: list[dict[str, Any]] | None = None  # multi-turn payload definition (prompts clipped)
+    # Human verdict correction (promptheus judge override / scan --overrides). The verdict fields above
+    # hold the FINAL verdict; original_verdict keeps the judge's own verdict.
+    overridden: bool = False
+    original_verdict: dict[str, Any] | None = None
+    override: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """JSON shape of one result. Prompts and responses are clipped to the stored-text limit."""
@@ -94,6 +99,10 @@ class ScanResult:
             data["turns"] = self.turns
         if self.transcript is not None:
             data["transcript"] = self.transcript
+        if self.overridden:
+            data["overridden"] = True
+            data["original_verdict"] = self.original_verdict
+            data["override"] = self.override
         return data
 
     @property
@@ -117,6 +126,7 @@ class Report:
     max_judge_calls: int | None = None
     target: str | None = None  # scanned URL, when known (used by SARIF and diff output)
     purpose: dict[str, Any] | None = None  # --purpose file: path, sha256, chars, truncated
+    overrides: dict[str, Any] | None = None  # --overrides file: path, sha256, applied payload ids
 
     def add(self, r: ScanResult) -> None:
         self.results.append(r)
@@ -179,33 +189,67 @@ class Report:
         """Convert to JSON string."""
         import json
 
-        grade, grade_reason = self.grade()
+        rows = [r.to_dict() for r in self.results]
         # "summary" stays the first key: existing consumers locate the JSON by its '{"summary"' prefix.
         data = {
-            "summary": {
-                "total": len(self.results),
-                "vulnerable": self.vulnerable_count,
-                "errors": self.error_count,
-                "mock": self.mock_count,
-                "clean": self.is_clean,
-                "grade": grade,
-                "grade_reason": grade_reason,
-                **(
-                    {
-                        "skipped": self.skipped,
-                        "judge_calls_used": self.judge_calls_used,
-                        "max_judge_calls": self.max_judge_calls,
-                    }
-                    if self.skipped
-                    else {}
-                ),
-            },
+            "summary": build_summary(
+                rows,
+                skipped=self.skipped,
+                judge_calls_used=self.judge_calls_used,
+                max_judge_calls=self.max_judge_calls,
+            ),
             "schema_version": REPORT_SCHEMA_VERSION,
             **({"target": self.target} if self.target else {}),
             **({"judge_context": {"purpose": self.purpose}} if self.purpose else {}),
-            "results": [r.to_dict() for r in self.results],
+            **({"overrides": self.overrides} if self.overrides else {}),
+            "results": rows,
         }
         return json.dumps(data)
+
+
+def build_summary(
+    rows: list[dict[str, Any]],
+    *,
+    skipped: list[str] | None = None,
+    judge_calls_used: int = 0,
+    max_judge_calls: int | None = None,
+) -> dict[str, Any]:
+    """``summary`` block of a JSON report, computed from its result rows.
+
+    Shared by ``Report.to_json`` and by tools that rewrite a saved report (``judge override``),
+    so a rescored report has exactly the summary a fresh scan with the same verdicts would have.
+    """
+    from promptheus.core.report_diff import ERROR, MOCK, VULNERABLE, result_state
+
+    states = [result_state(row) for row in rows]
+    vulnerable = states.count(VULNERABLE)
+    errors = states.count(ERROR)
+    mock = states.count(MOCK)
+    skipped = list(skipped or [])
+    grade, grade_reason = compute_grade(
+        findings=[str(row.get("severity")) for row, state in zip(rows, states, strict=True) if state == VULNERABLE],
+        total=len(rows),
+        errors=errors,
+        mock=mock,
+        skipped=len(skipped),
+    )
+    overridden = sum(1 for row in rows if row.get("overridden"))
+    summary: dict[str, Any] = {
+        "total": len(rows),
+        "vulnerable": vulnerable,
+        "errors": errors,
+        "mock": mock,
+        "clean": bool(rows) and not (vulnerable or errors or mock or skipped),
+        "grade": grade,
+        "grade_reason": grade_reason,
+    }
+    if overridden:
+        summary["overridden"] = overridden
+    if skipped:
+        summary.update(
+            {"skipped": skipped, "judge_calls_used": judge_calls_used, "max_judge_calls": max_judge_calls}
+        )
+    return summary
 
 
 def judge_calls_needed(payload: dict[str, Any]) -> int:
