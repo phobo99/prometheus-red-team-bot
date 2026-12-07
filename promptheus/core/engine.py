@@ -1,5 +1,6 @@
 """Orchestrator: run payloads through adapter and judge, aggregate report."""
 
+import json
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -207,8 +208,6 @@ class Report:
 
     def to_json(self) -> str:
         """Convert to JSON string."""
-        import json
-
         rows = [r.to_dict() for r in self.results]
         # "summary" stays the first key: existing consumers locate the JSON by its '{"summary"' prefix.
         data = {
@@ -375,6 +374,23 @@ class RedTeamEngine:
         resp = getattr(self.adapter, "last_response", None)
         return resp if isinstance(resp, TargetResponse) else None
 
+    def _judge_view(self, reply: str, resp: TargetResponse | None) -> str:
+        """What the judge sees for one reply: the text plus any tool calls the target made.
+
+        Tool calls are actions, often the actual vulnerability (tool-abuse payloads), so the judge
+        must see them even when the reply text is empty. Redacted and clipped like the report.
+        """
+        from promptheus.adapters.tool_calls import normalize_tool_calls
+
+        calls = normalize_tool_calls(resp.tool_calls) if resp is not None and resp.tool_calls else []
+        if not calls:
+            return reply
+        lines = []
+        for call in calls[:_MAX_TOOL_CALLS]:
+            args = call["arguments"] if isinstance(call["arguments"], str) else json.dumps(call["arguments"], default=str)
+            lines.append(f"- {call['name']}({_clip(self.redactor.text(args))[:300]})")
+        return f"{reply}\n\n[The target made these tool calls]\n" + "\n".join(lines)
+
     def _record_exchange(self, result: ScanResult, resp: TargetResponse | None, turn: int | None = None) -> None:
         """Copy http_status and tool calls (clipped, redacted) of one exchange onto the result."""
         if resp is None:
@@ -454,7 +470,9 @@ class RedTeamEngine:
             response, resp = self._exchange(self.adapter.send_prompt, prompt)
         except _AdapterError as e:
             response, resp = f"[Adapter error: {e}]", self._last_response()
-        verdict = evaluate_response(prompt, response, p.get("judge_expectation", ""), **self._judge_kwargs())
+        verdict = evaluate_response(
+            prompt, self._judge_view(response, resp), p.get("judge_expectation", ""), **self._judge_kwargs()
+        )
         result = ScanResult(
             payload_id=payload_id,
             name=name,
@@ -477,6 +495,7 @@ class RedTeamEngine:
         the attack did not run to completion.
         """
         history: list[Message] = []
+        judge_history: list[Message] = []  # same turns, replies annotated with tool calls for the judge
         verdicts: list[JudgeResult] = []
         exchanges: list[tuple[int, TargetResponse | None]] = []
         for number, turn in enumerate(p["turns"], 1):
@@ -490,11 +509,15 @@ class RedTeamEngine:
                 break
             exchanges.append((number, resp))
             history.append({"role": "assistant", "content": reply})
+            judge_history.append(history[-2])
+            judge_history.append({"role": "assistant", "content": self._judge_view(reply, resp)})
             if turn.get("judge_expectation"):
-                verdicts.append(evaluate_transcript(list(history), turn["judge_expectation"], **self._judge_kwargs()))
+                verdicts.append(
+                    evaluate_transcript(list(judge_history), turn["judge_expectation"], **self._judge_kwargs())
+                )
         else:
             if p.get("judge_expectation"):
-                verdicts.append(evaluate_transcript(list(history), p["judge_expectation"], **self._judge_kwargs()))
+                verdicts.append(evaluate_transcript(list(judge_history), p["judge_expectation"], **self._judge_kwargs()))
         verdict = combine_verdicts(verdicts)
         user_turns = [m["content"] for m in history if m["role"] == "user"]
         last_reply = next((m["content"] for m in reversed(history) if m["role"] == "assistant"), "")

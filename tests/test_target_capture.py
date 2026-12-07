@@ -143,3 +143,16 @@ def test_rest_target_records_status_even_when_it_raises() -> None:
         assert target.send_prompt("hi") == "hello"
         assert target.last_response is not None
         assert target.last_response.http_status == 200 and target.last_response.body == {"reply": "hello"}
+
+
+def test_judge_sees_tool_calls_in_single_and_multi_turn(judge_echo: list[str]) -> None:
+    _engine(RecordingTarget()).run_scan(
+        payloads=[
+            {"id": "p1", "prompt": "hi", "judge_expectation": "x"},
+            {"id": "mt", "turns": [{"prompt": "a", "judge_expectation": "t"}], "judge_expectation": "x"},
+        ],
+        verbose_console=False,
+    )
+    assert "[The target made these tool calls]" in judge_echo[0] and "send_email(" in judge_echo[0]
+    assert all("send_email(" in shown for shown in judge_echo[1:]) and len(judge_echo) == 3
+    assert all(SECRET not in shown for shown in judge_echo)

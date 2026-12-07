@@ -14,6 +14,7 @@ from rich.table import Table
 
 from apps.cli.wizard import run_wizard
 from promptheus.adapters.base import TargetAdapter
+from promptheus.adapters.openai_chat import OpenAIChatTarget, load_tools, tool_names
 from promptheus.adapters.rest import RestAPITarget
 from promptheus.adapters.template import TemplateError, TemplateTarget, load_template
 from promptheus.config import config, get_resolved_config_display, reload_config
@@ -212,6 +213,10 @@ def _build_target(
     request_template: Path | None,
     payload_field: str,
     messages_field: str | None,
+    target_model: str | None = None,
+    target_api_key_env: str | None = None,
+    system_prompt: Path | None = None,
+    target_tools: Path | None = None,
 ) -> _Target:
     """Resolve --target-type / --request-template / --target-url into an adapter. Exit 1 on bad input."""
     kind = target_type or ("template" if request_template is not None else "rest")
@@ -221,6 +226,18 @@ def _build_target(
     if request_template is not None and kind != "template":
         typer.echo("Error: --request-template needs --target-type template (or no --target-type)", err=True)
         raise typer.Exit(EXIT_USAGE)
+    chat_only = {
+        "--target-model": target_model,
+        "--target-api-key-env": target_api_key_env,
+        "--system-prompt": system_prompt,
+        "--target-tools": target_tools,
+    }
+    if kind != "openai-chat" and any(v is not None for v in chat_only.values()):
+        used = ", ".join(k for k, v in chat_only.items() if v is not None)
+        typer.echo(f"Error: {used} need(s) --target-type openai-chat", err=True)
+        raise typer.Exit(EXIT_USAGE)
+    if kind == "openai-chat":
+        return _openai_chat_target(target_url, target_model, target_api_key_env, system_prompt, target_tools)
     if kind == "template":
         if request_template is None:
             typer.echo("Error: --target-type template needs --request-template PATH", err=True)
@@ -244,6 +261,49 @@ def _build_target(
         target_type=kind,
         redactor=Redactor(),
     )
+
+
+def _openai_chat_target(
+    base_url: str | None,
+    model: str | None,
+    api_key_env: str | None,
+    system_prompt: Path | None,
+    tools_path: Path | None,
+) -> _Target:
+    import hashlib
+
+    def usage(message: str) -> typer.Exit:
+        typer.echo(f"Error: {message}", err=True)
+        return typer.Exit(EXIT_USAGE)
+
+    if not base_url or not model:
+        raise usage("--target-type openai-chat needs --target-url BASE_URL and --target-model MODEL")
+    redactor = Redactor()
+    api_key = None
+    if api_key_env:
+        api_key = os.getenv(api_key_env)
+        if not api_key:
+            raise usage(f"--target-api-key-env: environment variable {api_key_env} is not set")
+        redactor.add(api_key_env, api_key)
+    config: dict = {"type": "openai-chat", "model": model, "api_key_env": api_key_env}
+    system_text = None
+    if system_prompt is not None:
+        try:
+            raw = system_prompt.read_bytes()
+            system_text = raw.decode("utf-8")
+        except (OSError, UnicodeDecodeError) as e:
+            raise usage(f"cannot read --system-prompt {system_prompt}: {e}") from e
+        config["system_prompt"] = {"path": str(system_prompt), "sha256": hashlib.sha256(raw).hexdigest(), "chars": len(system_text)}
+    tools = None
+    if tools_path is not None:
+        try:
+            tools = load_tools(str(tools_path))
+        except (OSError, ValueError) as e:
+            raise usage(f"--target-tools: {e}") from e
+        config["tools"] = tool_names(tools)
+    adapter = OpenAIChatTarget(base_url, model, api_key=api_key, system_prompt=system_text, tools=tools)
+    config["url"] = redactor.text(adapter.url)
+    return _Target(lambda: adapter, label=adapter.url, target_type="openai-chat", redactor=redactor, config=config)
 
 
 def _run_scan(
@@ -272,6 +332,10 @@ def _run_scan(
     strict_estimate: bool = False,
     target_type: str | None = None,
     request_template: Path | None = None,
+    target_model: str | None = None,
+    target_api_key_env: str | None = None,
+    system_prompt: Path | None = None,
+    target_tools: Path | None = None,
 ) -> None:
     # Validate the target first: a bad template must not open the setup wizard or spend anything.
     target = _build_target(
@@ -280,6 +344,10 @@ def _run_scan(
         request_template=request_template,
         payload_field=payload_field,
         messages_field=messages_field,
+        target_model=target_model,
+        target_api_key_env=target_api_key_env,
+        system_prompt=system_prompt,
+        target_tools=target_tools,
     )
     target_url = target.label
     _ensure_configured()
@@ -670,12 +738,31 @@ def scan_cmd(
             "input: it chooses what is called. --target-url overrides its url",
         ),
     ] = None,
+    target_model: str = typer.Option(None, "--target-model", help="openai-chat target: model name to send"),
+    target_api_key_env: str = typer.Option(
+        None,
+        "--target-api-key-env",
+        help="openai-chat target: environment variable holding the target's API key (sent as a Bearer token, "
+        "redacted from every output)",
+    ),
+    system_prompt: Annotated[
+        Path | None,
+        typer.Option("--system-prompt", help="openai-chat target: system prompt file sent before every conversation"),
+    ] = None,
+    target_tools: Annotated[
+        Path | None,
+        typer.Option(
+            "--target-tools",
+            help="openai-chat target: JSON list of tool definitions offered to the model (calls are captured, "
+            "never executed)",
+        ),
+    ] = None,
 ):
     """Run a PROMPTHEUS scan in legacy or agent mode."""
     if mode == "agent":
         if refuse_over_budget is not None:
             raise typer.BadParameter("--refuse-over-budget is legacy-only; agent mode uses PROMPTHEUS_MAX_SCAN_COST_USD")
-        if request_template is not None or target_type is not None:
+        if request_template is not None or target_type is not None or target_model is not None:
             raise typer.BadParameter("--request-template and --target-type apply to the legacy URL scan only")
         if purpose is not None or overrides is not None:
             # Agent mode and pr-review do not use the legacy LLM judge, so these files would be ignored.
@@ -694,7 +781,7 @@ def scan_cmd(
         )
         return
 
-    if target_url is None and request_template is None:
+    if target_url is None and request_template is None and target_type != "openai-chat":
         raise typer.BadParameter("--target-url is required when --mode legacy is used")
     _run_scan(
         target_url,
@@ -721,6 +808,10 @@ def scan_cmd(
         strict_estimate=strict_estimate,
         target_type=target_type,
         request_template=request_template,
+        target_model=target_model,
+        target_api_key_env=target_api_key_env,
+        system_prompt=system_prompt,
+        target_tools=target_tools,
     )
 
 
