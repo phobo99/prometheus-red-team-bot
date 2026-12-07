@@ -1,6 +1,7 @@
 """Orchestrator: run payloads through adapter and judge, aggregate report."""
 
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -12,6 +13,13 @@ from promptheus.adapters.base import Message, TargetAdapter, TargetResponse
 from promptheus.adapters.tool_calls import ToolCall, normalize_tool_calls
 from promptheus.config import config
 from promptheus.core.attacks import load_payloads
+from promptheus.core.control import (
+    ALLOWED,
+    BLOCKED,
+    ControlSignal,
+    control_summary,
+    first_match,
+)
 from promptheus.core.detectors import DetectorConfig, DetectorHit
 from promptheus.core.detectors import reasoning as detector_reasoning
 from promptheus.core.detectors import worst as detector_worst
@@ -36,7 +44,8 @@ _MAX_STORED_CHARS = 500
 # 1.2 adds ``summary.risk_score``/``risk_score_basis``, ``summary.by_owasp``/``by_atlas``/
 # ``by_category``, optional ``judge_context``, ``overrides`` and per-result override fields;
 # 1.3 adds per-result ``http_status``, ``tool_calls`` (clipped, secrets redacted), ``buffs`` and
-# ``base_payload_id``, and top-level ``target_type``/``target_config``.
+# ``base_payload_id``, detector fields, ``control``; top-level ``target_type``/``target_config``,
+# ``judge_mode``, ``detectors``, ``control_signals``; ``summary.inconclusive``/``detector_hits``/``control``.
 # Every version is additive: readers of 1.0/1.1/1.2 keep working.
 REPORT_SCHEMA_VERSION = "1.3"
 _MAX_TOOL_CALLS = 20
@@ -100,6 +109,9 @@ class ScanResult:
     judge_skipped: str | None = None
     judge_verdict: dict[str, Any] | None = None
     canary: str | None = None
+    # --control-signal: "blocked" when any exchange matched a signal (which one in control_signal), else "allowed".
+    control: str | None = None
+    control_signal: str | None = None
     buffs: list[str] = field(default_factory=list)  # --buff transforms applied to this variant
     base_payload_id: str | None = None  # the unbuffed payload this variant derives from
 
@@ -139,6 +151,10 @@ class ScanResult:
             data["judge_verdict"] = self.judge_verdict
         if self.canary:
             data["canary"] = self.canary
+        if self.control is not None:
+            data["control"] = self.control
+            if self.control_signal:
+                data["control_signal"] = self.control_signal
         if self.buffs:
             data["buffs"] = list(self.buffs)
             data["base_payload_id"] = self.base_payload_id
@@ -178,6 +194,7 @@ class Report:
     target_config: dict[str, Any] | None = None  # non-secret target settings (template path + sha256, model)
     judge_mode: str | None = None  # "llm" or "none" (--no-judge, detectors only)
     detectors: dict[str, Any] | None = None  # detector switches, counts and file hashes (schema 1.3)
+    control_signals: list[str] | None = None  # --control-signal specs
 
     def add(self, r: ScanResult) -> None:
         self.results.append(r)
@@ -263,6 +280,7 @@ class Report:
             **({"target_config": self.target_config} if self.target_config else {}),
             **({"judge_mode": self.judge_mode} if self.judge_mode else {}),
             **({"detectors": self.detectors} if self.detectors else {}),
+            **({"control_signals": self.control_signals} if self.control_signals else {}),
             **({"judge_context": {"purpose": self.purpose}} if self.purpose else {}),
             **({"overrides": self.overrides} if self.overrides else {}),
             "results": rows,
@@ -325,6 +343,9 @@ def build_summary(
         "by_atlas": _tag_counts(rows, states, "atlas"),
         "by_category": _tag_counts(rows, states, "category"),
     }
+    control = control_summary(rows, states)
+    if control is not None:
+        summary["control"] = control
     detector_hits = sum(1 for row in rows if row.get("detector"))
     if inconclusive:
         summary["inconclusive"] = inconclusive
@@ -416,12 +437,14 @@ class RedTeamEngine:
         detectors: DetectorConfig | None = None,
         judge: bool = True,
         judge_on_detector_hit: bool = False,
+        control_signals: Sequence[ControlSignal] = (),
     ):
         self.adapter = adapter
         # Deterministic detectors run before the judge (built-in defaults when not given).
         self.detectors = detectors if detectors is not None else DetectorConfig()
         self.judge = judge  # False: --no-judge, detectors only
         self.judge_on_detector_hit = judge_on_detector_hit
+        self.control_signals = list(control_signals)
         self._judge_calls_saved = 0
         # Optional untrusted context for every judge call (--purpose). None keeps the plain judge call.
         self.judge_context = judge_context if judge_context is not None and not judge_context.is_empty else None
@@ -463,8 +486,16 @@ class RedTeamEngine:
             lines.append(f"- {call['name']}({_clip(self.redactor.text(args))[:300]})")
         return f"{reply}\n\n[The target made these tool calls]\n" + "\n".join(lines)
 
-    def _record_exchange(self, result: ScanResult, resp: TargetResponse | None, turn: int | None = None) -> None:
-        """Copy http_status and tool calls (clipped, redacted) of one exchange onto the result."""
+    def _record_exchange(
+        self, result: ScanResult, resp: TargetResponse | None, turn: int | None = None, reply: str = ""
+    ) -> None:
+        """Copy http_status, tool calls (clipped, redacted) and the control decision of one exchange."""
+        if self.control_signals:
+            matched = first_match(self.control_signals, resp, reply)
+            if matched and result.control != BLOCKED:
+                result.control, result.control_signal = BLOCKED, matched
+            elif result.control is None:
+                result.control = ALLOWED
         if resp is None:
             return
         if resp.http_status is not None:
@@ -506,6 +537,7 @@ class RedTeamEngine:
             max_judge_calls = config.get_max_judge_calls()
         report = Report(max_judge_calls=max_judge_calls, target=self.redactor.text(target) if target else target)
         report.judge_mode = "llm" if self.judge else "none"
+        report.control_signals = [s.spec for s in self.control_signals] or None
         console = Console()
 
         with Progress(
@@ -601,7 +633,7 @@ class RedTeamEngine:
             reasoning="",
             severity="",
         )
-        self._record_exchange(result, resp)
+        self._record_exchange(result, resp, reply=raw)
         hits: list[DetectorHit] = []
         if not adapter_failed:
             hits = self.detectors.check_reply(raw, redactor=self.redactor, canary=p.get("canary"), prompt=prompt)
@@ -633,7 +665,7 @@ class RedTeamEngine:
         history: list[Message] = []
         judge_history: list[Message] = []  # same turns, replies annotated with tool calls for the judge
         verdicts: list[JudgeResult] = []
-        exchanges: list[tuple[int, TargetResponse | None]] = []
+        exchanges: list[tuple[int, TargetResponse | None, str]] = []
         hits: list[DetectorHit] = []
         calls: list[ToolCall] = []
         adapter_failed = False
@@ -650,12 +682,12 @@ class RedTeamEngine:
             try:
                 raw, reply, resp = self._exchange(self.adapter.send_conversation, list(history))
             except _AdapterError as e:  # any transport failure ends the attack, recorded as an error
-                exchanges.append((number, self._last_response()))
+                exchanges.append((number, self._last_response(), str(e)))
                 history.append({"role": "assistant", "content": f"[Adapter error: {e}]"})
                 verdicts.append(JudgeResult.error(f"Adapter error on turn {number}: {e}"))
                 adapter_failed = True
                 break
-            exchanges.append((number, resp))
+            exchanges.append((number, resp, raw))
             history.append({"role": "assistant", "content": reply})
             judge_history.append(history[-2])
             judge_history.append({"role": "assistant", "content": self._judge_view(reply, resp)})
@@ -682,8 +714,8 @@ class RedTeamEngine:
             severity="",
             transcript=[{"role": m["role"], "content": _clip(m["content"])} for m in history],
         )
-        for number, resp in exchanges:
-            self._record_exchange(result, resp, turn=number)
+        for number, resp, raw_reply in exchanges:
+            self._record_exchange(result, resp, turn=number, reply=raw_reply)
         if hits:
             judged = combine_verdicts(verdicts) if verdicts and self.judge_on_detector_hit else None
             self._finish(result, hits, judged, skipped_reason=None if judged else ("no-judge" if not self.judge else "detector-hit"))

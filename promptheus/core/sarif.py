@@ -55,6 +55,13 @@ def _severity_label(severity: str) -> str:
     return label if label in SEVERITY_RANK else "High"
 
 
+def _control(report: Report) -> dict[str, Any] | None:
+    """summary.control of the report (caught / missed / possible false positive counts)."""
+    import json
+
+    return json.loads(report.to_json())["summary"].get("control")
+
+
 def _fingerprint(target: str, payload_id: str) -> str:
     return hashlib.sha256(f"{target}\n{payload_id}".encode()).hexdigest()[:32]
 
@@ -111,6 +118,7 @@ def to_sarif(report: Report, *, artifact: str | None = None) -> dict[str, Any]:
                     "atlas": r.atlas,
                     **({"buffs": r.buffs, "basePayloadId": r.base_payload_id} if r.buffs else {}),
                     **({"detectors": [f"{h['detector']}/{h['rule']}" for h in r.detector]} if r.detector else {}),
+                    **({"control": r.control, "controlSignal": r.control_signal} if r.control else {}),
                     **(
                         {"overridden": True, "originalVerdict": r.original_verdict, "override": r.override}
                         if r.overridden
@@ -152,6 +160,7 @@ def to_sarif(report: Report, *, artifact: str | None = None) -> dict[str, Any]:
             "skipped": report.skipped,
             # Every reviewer-overridden payload, including ones overridden to safe (no SARIF result).
             "overridden": [r.payload_id for r in report.results if r.overridden],
+            **({"control": _control(report)} if report.control_signals else {}),
         },
     }
     return {"$schema": SARIF_SCHEMA, "version": "2.1.0", "runs": [run]}

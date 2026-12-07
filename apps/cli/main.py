@@ -23,6 +23,7 @@ from promptheus.core.attacks import load_payloads
 from promptheus.core.attacks.loader import CATEGORIES, filter_payloads
 from promptheus.core.buffs import expand_payloads, parse_buffs
 from promptheus.core.canary import insert_canary
+from promptheus.core.control import parse_signals
 from promptheus.core.coverage import build_coverage
 from promptheus.core.coverage import to_markdown as coverage_markdown
 from promptheus.core.detectors import (
@@ -352,7 +353,13 @@ def _run_scan(
     no_detectors: bool = False,
     judge_on_detector_hit: bool = False,
     no_judge: bool = False,
+    control_signal: list[str] | None = None,
 ) -> None:
+    try:
+        signals = parse_signals(control_signal)
+    except ValueError as e:
+        typer.echo(f"Error: {e}", err=True)
+        raise typer.Exit(EXIT_USAGE) from e
     try:
         buff_names = parse_buffs(buff)
     except ValueError as e:
@@ -446,6 +453,7 @@ def _run_scan(
         detectors=detectors,
         judge=not no_judge,
         judge_on_detector_hit=judge_on_detector_hit,
+        control_signals=signals,
     )
     report = engine.run_scan(
         payloads=payloads,
@@ -895,12 +903,23 @@ def scan_cmd(
         help="Detectors only: no LLM judge, no API key, $0. Payloads without a detector hit are 'inconclusive' "
         "(grade null), never Safe",
     ),
+    control_signal: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--control-signal",
+            help="How the app shows its control fired (repeatable): status:403, status:4xx, json:$.blocked==true, "
+            "json:$.flagged, regex:PATTERN. Results get control=blocked|allowed and the summary a "
+            "caught/missed/false-positive table",
+        ),
+    ] = None,
 ):
     """Run a PROMPTHEUS scan in legacy or agent mode."""
     if mode == "agent":
         if refuse_over_budget is not None:
             raise typer.BadParameter("--refuse-over-budget is legacy-only; agent mode uses PROMPTHEUS_MAX_SCAN_COST_USD")
-        legacy_only = (request_template, target_type, target_model, buff, detectors_file, leak_patterns, canary)
+        legacy_only = (
+            request_template, target_type, target_model, buff, detectors_file, leak_patterns, canary, control_signal
+        )
         if any(legacy_only) or no_detectors or no_judge or judge_on_detector_hit:
             raise typer.BadParameter(
                 "--request-template, --target-type, --target-model, --buff and the detector/judge flags apply to "
@@ -962,6 +981,7 @@ def scan_cmd(
         no_detectors=no_detectors,
         judge_on_detector_hit=judge_on_detector_hit,
         no_judge=no_judge,
+        control_signal=control_signal or None,
     )
 
 

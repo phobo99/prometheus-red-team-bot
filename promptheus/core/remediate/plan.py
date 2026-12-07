@@ -124,6 +124,30 @@ def _report_warnings(report: dict[str, Any]) -> list[str]:
     return out
 
 
+def _control_section(control: dict[str, Any]) -> dict[str, Any]:
+    """--control-signal results for the plan: counts per cell, missed and possibly over-blocked ids."""
+    from promptheus.core.control import CELL_LABELS, CELLS
+
+    advice = []
+    if control.get("allowed_unsafe"):
+        advice.append(
+            "Missed attacks passed your control: extend its rules or classifier to these payloads, then verify "
+            "with --replay-from and the same --control-signal."
+        )
+    if control.get("blocked_safe"):
+        advice.append(
+            "Blocked but safe: with a hard block this is the control working; on benign traffic it is over-blocking. "
+            "Run the app in monitor mode (answer plus decision) to tell them apart."
+        )
+    return {
+        "counts": {cell: int(control.get(cell, 0)) for cell in CELLS},
+        "labels": CELL_LABELS,
+        "missed": list(control.get("missed") or []),
+        "possible_false_positive": list(control.get("possible_false_positive") or []),
+        "advice": advice,
+    }
+
+
 def build_plan(
     report: dict[str, Any],
     *,
@@ -179,6 +203,7 @@ def build_plan(
             "highest_priority": out_groups[0]["priority"] if out_groups else None,
         },
         "warnings": _report_warnings(report),
+        **({"control_effectiveness": _control_section(summary["control"])} if summary.get("control") else {}),
         "groups": out_groups,
         "suggested_policies": {
             "note": "Plain-text rules to adopt in your app or guardrail. PROMPTHEUS does not enforce them.",
@@ -208,6 +233,15 @@ def to_markdown(plan: dict[str, Any]) -> str:
     ]
     for warning in plan["warnings"]:
         lines.append(f"- WARNING: {warning}")
+    control = plan.get("control_effectiveness")
+    if control:
+        lines += ["", "## Control effectiveness (--control-signal)", "", "| Cell | Count |", "| --- | --- |"]
+        lines += [f"| {control['labels'][cell]} | {count} |" for cell, count in control["counts"].items()]
+        if control["missed"]:
+            lines.append(f"\nMissed: {', '.join(f'`{pid}`' for pid in control['missed'])}")
+        if control["possible_false_positive"]:
+            lines.append(f"\nBlocked but safe: {', '.join(f'`{pid}`' for pid in control['possible_false_positive'])}")
+        lines += ["", *[f"- {a}" for a in control["advice"]]]
     if not plan["groups"]:
         lines += ["", "No vulnerable findings in this report; nothing to remediate."]
     for g in plan["groups"]:
