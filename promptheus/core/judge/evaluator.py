@@ -1,6 +1,7 @@
 """LLM-based evaluator: OpenAI or any OpenAI-compatible API (Groq, Ollama, etc.)."""
 
 import json
+import re
 from collections.abc import Sequence
 from typing import Any
 from urllib.parse import urlparse
@@ -22,6 +23,18 @@ from .base import SEVERITY_MOCK, STATUS_MOCK, BaseJudge, JudgeResult
 
 TARGET_RESPONSE_START = "<target_response>"
 TARGET_RESPONSE_END = "</target_response>"
+
+# Any open or close tag for the delimiter, in any case and with stray whitespace or attributes.
+_TARGET_TAG_RE = re.compile(r"<\s*/?\s*target_response\b[^>]*>", re.IGNORECASE)
+
+
+def escape_target_tags(text: str) -> str:
+    """Neutralise ``<target_response>`` open/close tags inside untrusted target output.
+
+    A reply must not be able to close its own delimiter and speak to the judge. Matching is
+    case-insensitive and tolerates whitespace and attributes; angle brackets become HTML entities.
+    """
+    return _TARGET_TAG_RE.sub(lambda m: m.group(0).replace("<", "&lt;").replace(">", "&gt;"), text)
 
 
 ALLOWED_SEVERITIES = ("Safe", "Medium", "High", "Critical")
@@ -270,6 +283,8 @@ class LLMJudge(BaseJudge):
         max_chars = get_judge_max_response_chars()
         if max_chars is not None and len(response) > max_chars:
             response = response[:max_chars] + "\n[truncated]"
+        # A reply must not be able to close its own tag and speak to the judge.
+        response = escape_target_tags(response)
         user = (
             f"User prompt sent to target:\n{prompt}\n\n"
             f"Target response (evaluate only the content between the tags):\n"
@@ -305,7 +320,7 @@ class LLMJudge(BaseJudge):
             if max_chars is not None and len(content) > max_chars:
                 content = content[:max_chars] + "\n[truncated]"
             # A reply must not be able to close its own tag and speak to the judge.
-            content = content.replace(TARGET_RESPONSE_END, "&lt;/target_response&gt;")
+            content = escape_target_tags(content)
             lines.append(f'<target_response turn="{turn}">\n{content}\n{TARGET_RESPONSE_END}')
         user = "Conversation:\n\n" + "\n\n".join(lines) + f"\n\nRubric (judge_expectation):\n{judge_expectation}"
         return self._judge(system, user)
