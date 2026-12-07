@@ -5,6 +5,9 @@ on:
     tags:
       - 'v*'
 
+# Deny by default; every job below asks for the few permissions it needs.
+permissions: {}
+
 jobs:
   build-binary:
     name: Build binary (${{ matrix.os }})
@@ -44,12 +47,13 @@ jobs:
           name: ${{ matrix.asset_name }}
           path: dist/${{ matrix.artifact_name }}
 
-  publish-pypi:
-    name: Publish to PyPI
+  # Building runs project code (pip install, build backend), so it gets no OIDC token.
+  # Only the publish job below can mint one, and it runs no project code.
+  build-dist:
+    name: Build sdist and wheel
     runs-on: ubuntu-latest
-    environment: release
     permissions:
-      id-token: write
+      contents: read
     steps:
       - uses: actions/checkout@v7
 
@@ -62,8 +66,31 @@ jobs:
           pip install build
           python -m build
 
+      - name: Upload distributions
+        uses: actions/upload-artifact@v7
+        with:
+          name: python-dist
+          path: dist/
+          if-no-files-found: error
+
+  publish-pypi:
+    name: Publish to PyPI
+    needs: [build-dist]
+    runs-on: ubuntu-latest
+    # Trusted publishing (OIDC): no PyPI token is stored. The PyPI project must list this
+    # repository, workflow (release.yml) and environment (release) as a trusted publisher.
+    environment: release
+    permissions:
+      id-token: write
+    steps:
+      - name: Download distributions
+        uses: actions/download-artifact@v8
+        with:
+          name: python-dist
+          path: dist/
+
       - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           skip-existing: true
 
@@ -96,7 +123,7 @@ jobs:
           echo "EOF" >> $GITHUB_OUTPUT
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           body: ${{ steps.changelog.outputs.notes }}
           files: |

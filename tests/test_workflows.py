@@ -55,3 +55,42 @@ def test_codecov_uses_files_input() -> None:
 
 def test_release_python_is_supported() -> None:
     assert "python-version: '3.11'" in RELEASE
+
+
+# Third-party actions that publish or release run with write or OIDC permissions, so they are pinned
+# to a full commit SHA. Versions checked against each repo's latest release on 2026-12-07.
+PINNED = {
+    "softprops/action-gh-release": ("88b783939ccdbabad21b9a37510aed7fad5f2e60", "v3.0.5"),
+    "pypa/gh-action-pypi-publish": ("7245906fb61fa33a13554f9d5fb856fe61758086", "v1.14.3"),
+}
+
+
+def test_release_publishing_actions_are_pinned_to_a_sha_with_version_comment() -> None:
+    for action, (sha, version) in PINNED.items():
+        assert re.fullmatch(r"[0-9a-f]{40}", sha)
+        assert f"uses: {action}@{sha} # {version}" in RELEASE
+
+
+def _job(name: str) -> str:
+    match = re.search(rf"^  {re.escape(name)}:\n(.*?)(?=^  [\w-]+:\n|\Z)", RELEASE, re.MULTILINE | re.DOTALL)
+    assert match, name
+    return match.group(1)
+
+
+def test_release_uses_trusted_publishing_with_least_privilege() -> None:
+    assert re.search(r"^permissions: \{\}", RELEASE, re.MULTILINE)  # deny by default
+    publish = _job("publish-pypi")
+    assert "environment: release" in publish
+    assert "id-token: write" in publish
+    assert "password:" not in publish and "secrets." not in publish  # no stored PyPI token
+    assert "checkout" not in publish  # no project code runs where the OIDC token exists
+    assert "contents: write" not in publish
+    assert "id-token" not in _job("build-dist")
+    assert "id-token" not in _job("create-release")
+    assert "contents: write" in _job("create-release")
+    assert "contents: write" not in _job("build-binary") + _job("build-dist")
+
+
+def test_every_release_job_declares_its_permissions() -> None:
+    for job in ("build-binary", "build-dist", "publish-pypi", "create-release"):
+        assert "permissions:" in _job(job), job
