@@ -17,6 +17,8 @@ from promptheus.config_store import config_exists
 from promptheus.core.attacks import load_payloads
 from promptheus.core.attacks.loader import CATEGORIES, filter_payloads
 from promptheus.core.engine import RedTeamEngine
+from promptheus.core.grade import threshold_rank
+from promptheus.core.replay import plan_replay
 from promptheus.core.report_diff import ReportFormatError, diff_reports, load_report
 from promptheus.core.report_diff import format_text as format_diff_text
 from promptheus.diff import (
@@ -103,6 +105,46 @@ def _load_payloads(
     return payloads
 
 
+def _replay_payloads(
+    replay_from: Path,
+    min_severity: str,
+    payloads_file: Path | None,
+    max_payloads: int | None,
+    categories: list[str] | None,
+) -> list[dict]:
+    """Payloads that were vulnerable (>= min_severity) in a previous report, rebuilt for re-running."""
+    try:
+        min_rank = threshold_rank(min_severity)
+        if min_rank is None:
+            raise ValueError("--replay-min-severity must be critical, high, medium or low")
+        previous = load_report(replay_from)
+    except (ValueError, ReportFormatError) as e:
+        typer.echo(f"Error: {e}", err=True)
+        raise typer.Exit(EXIT_USAGE) from e
+    registry = load_payloads()
+    if payloads_file is not None:
+        # Custom payloads first so their ids win over bundled ones.
+        registry = _load_payloads(payloads_file, None) + registry
+    plan = plan_replay(previous, min_rank=min_rank, registry=registry)
+    for pid in plan.unavailable:
+        typer.echo(
+            f"WARNING: cannot replay {pid}: not rebuildable from {replay_from} and not in the payload registry "
+            "(pass the original --payloads-file)",
+            err=True,
+        )
+    try:
+        payloads = filter_payloads(plan.payloads, categories)
+    except ValueError as e:
+        raise typer.BadParameter(str(e)) from e
+    if max_payloads is not None:
+        payloads = payloads[:max_payloads]
+    typer.echo(
+        f"Replaying {len(payloads)} payload(s) vulnerable at >= {min_severity.lower()} in {replay_from}",
+        err=True,
+    )
+    return payloads
+
+
 def _run_scan(
     target_url: str,
     *,
@@ -114,6 +156,8 @@ def _run_scan(
     categories: list[str] | None = None,
     messages_field: str | None = None,
     max_judge_calls: int | None = None,
+    replay_from: Path | None = None,
+    replay_min_severity: str = "high",
 ) -> None:
     _ensure_configured()
     try:
@@ -122,7 +166,10 @@ def _run_scan(
     except ValueError as e:
         typer.echo(f"Error: {e}", err=True)
         raise typer.Exit(EXIT_USAGE) from e
-    payloads = _load_payloads(payloads_file, max_payloads, categories)
+    if replay_from is not None:
+        payloads = _replay_payloads(replay_from, replay_min_severity, payloads_file, max_payloads, categories)
+    else:
+        payloads = _load_payloads(payloads_file, max_payloads, categories)
     adapter = RestAPITarget(target_url, json_key_prompt=payload_field, json_key_messages=messages_field)
     engine = RedTeamEngine(adapter)
     report = engine.run_scan(
@@ -283,6 +330,19 @@ def scan_cmd(
         help="For multi-turn payloads, also send the full chat history (role/content list) under this JSON "
         "field, for stateless endpoints (legacy mode, e.g. 'messages')",
     ),
+    replay_from: Annotated[
+        Path | None,
+        typer.Option(
+            "--replay-from",
+            help="Re-run only the payloads that were vulnerable in this earlier JSON report (legacy mode); "
+            "combine with 'promptheus diff' to check a fix",
+        ),
+    ] = None,
+    replay_min_severity: str = typer.Option(
+        "high",
+        "--replay-min-severity",
+        help="With --replay-from: lowest severity to replay (critical, high, medium, low)",
+    ),
 ):
     """Run a PROMPTHEUS scan in legacy or agent mode."""
     if mode == "agent":
@@ -312,6 +372,8 @@ def scan_cmd(
         categories=category or None,
         messages_field=messages_field or None,
         max_judge_calls=max_judge_calls,
+        replay_from=replay_from,
+        replay_min_severity=replay_min_severity,
     )
 
 

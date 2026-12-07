@@ -217,13 +217,16 @@ def _attach_payload_metadata(result: ScanResult, payload: dict[str, Any]) -> Non
     expectation = payload.get("judge_expectation")
     result.judge_expectation = str(expectation) if expectation else None
     if payload.get("turns"):
-        result.turns = [
-            {
-                "prompt": _clip(str(turn.get("prompt", ""))),
-                **({"judge_expectation": str(turn["judge_expectation"])} if turn.get("judge_expectation") else {}),
-            }
-            for turn in payload["turns"]
-        ]
+        turns: list[dict[str, Any]] = []
+        for turn in payload["turns"]:
+            text = str(turn.get("prompt", ""))
+            entry: dict[str, Any] = {"prompt": _clip(text)}
+            if turn.get("judge_expectation"):
+                entry["judge_expectation"] = str(turn["judge_expectation"])
+            if len(text) > _MAX_STORED_CHARS:
+                entry["truncated"] = True  # --replay-from falls back to the payload registry
+            turns.append(entry)
+        result.turns = turns
 
 
 _VERDICT_STYLE = {"Vulnerable": "red", "Safe": "green", "Error": "yellow", "Mock": "magenta"}
