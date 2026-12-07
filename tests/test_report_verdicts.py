@@ -87,6 +87,12 @@ def test_to_json_includes_status_and_summary() -> None:
         "clean": False,
         "grade": None,
         "grade_reason": "incomplete scan: 1 judge error(s), 1 mock (unjudged) result(s)",
+        # schema 1.2 additions
+        "risk_score": 0,
+        "risk_score_basis": "partial",
+        "by_owasp": {},
+        "by_atlas": {},
+        "by_category": {},
     }
     assert {"payload_id", "name", "vulnerable", "severity", "reasoning"} <= set(data["results"][0])
 

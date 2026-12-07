@@ -21,7 +21,12 @@ from typing import Any
 
 from promptheus import __version__
 from promptheus.core.engine import Report, ScanResult
-from promptheus.core.grade import SEVERITY_RANK, severity_rank, threshold_rank
+from promptheus.core.grade import (
+    SEVERITY_RANK,
+    compute_risk_score,
+    severity_rank,
+    threshold_rank,
+)
 from promptheus.core.judge.base import STATUS_OK
 
 SARIF_SCHEMA = "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json"
@@ -134,6 +139,11 @@ def to_sarif(report: Report, *, artifact: str | None = None) -> dict[str, Any]:
             "target": target,
             "grade": grade,
             "gradeReason": grade_reason,
+            # In-house 0-100 heuristic (promptheus.core.grade), not CVSS.
+            "riskScore": compute_risk_score(
+                [r.severity for r in findings(report)],
+                judged=sum(1 for r in report.results if r.status == STATUS_OK),
+            ),
             "total": len(report.results),
             "errors": report.error_count,
             "mock": report.mock_count,

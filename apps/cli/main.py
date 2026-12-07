@@ -17,6 +17,8 @@ from promptheus.config import config, get_resolved_config_display, reload_config
 from promptheus.config_store import config_exists
 from promptheus.core.attacks import load_payloads
 from promptheus.core.attacks.loader import CATEGORIES, filter_payloads
+from promptheus.core.coverage import build_coverage
+from promptheus.core.coverage import to_markdown as coverage_markdown
 from promptheus.core.engine import RedTeamEngine
 from promptheus.core.grade import threshold_rank
 from promptheus.core.judge.base import JudgeContext
@@ -744,6 +746,41 @@ def remediate_cmd(
     if code:
         typer.echo(f"ERROR: --llm step {llm_record.get('status')}: {llm_record.get('error') or 'call cap reached'}", err=True)
         raise typer.Exit(code)
+
+
+@app.command("coverage")
+def coverage_cmd(
+    report: Annotated[
+        Path | None, typer.Option("--report", help="Scan report: also show which ids were tested and vulnerable")
+    ] = None,
+    payloads_file: Annotated[
+        Path | None, typer.Option("--payloads-file", help="Custom payloads JSON (added to the bundled payloads)")
+    ] = None,
+    fmt: str = typer.Option("md", "--format", help="Output format: md or json"),
+):
+    """Show OWASP LLM 2026, OWASP Agentic 2026 and MITRE ATLAS ids covered or not covered by payloads.
+
+    Exit codes: 0 = printed, 1 = bad input (format, report or payloads file).
+    """
+    if fmt not in ("md", "json"):
+        typer.echo("Error: --format must be md or json", err=True)
+        raise typer.Exit(EXIT_USAGE)
+    payloads = load_payloads()
+    if payloads_file is not None:
+        try:
+            payloads = _load_payloads(payloads_file, None) + payloads
+        except (typer.BadParameter, ValueError) as e:
+            typer.echo(f"Error: {e}", err=True)
+            raise typer.Exit(EXIT_USAGE) from e
+    data = None
+    if report is not None:
+        try:
+            data = load_report(report)
+        except ReportFormatError as e:
+            typer.echo(f"Error: {e}", err=True)
+            raise typer.Exit(EXIT_USAGE) from e
+    cov = build_coverage(payloads, data)
+    typer.echo(json.dumps(cov, indent=2) if fmt == "json" else coverage_markdown(cov))
 
 
 judge_app = typer.Typer(help="Review and correct judge verdicts")

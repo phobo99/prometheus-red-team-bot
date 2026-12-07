@@ -167,6 +167,7 @@ def build_plan(
             "sha256": report_sha256,
             "target": target,
             "grade": summary.get("grade"),
+            "risk_score": summary.get("risk_score"),
         },
         **({"purpose": purpose} if purpose else {}),
         "summary": {

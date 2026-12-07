@@ -10,7 +10,7 @@ from rich.table import Table
 from promptheus.adapters.base import Message, TargetAdapter
 from promptheus.config import config
 from promptheus.core.attacks import load_payloads
-from promptheus.core.grade import compute_grade, payload_id_for
+from promptheus.core.grade import compute_grade, compute_risk_score, payload_id_for
 from promptheus.core.judge import evaluate_response, evaluate_transcript
 from promptheus.core.judge.base import (
     STATUS_ERROR,
@@ -24,8 +24,11 @@ _SEVERITY_RANK = {"Safe": 0, "Medium": 1, "High": 2, "Critical": 3}
 _MAX_STORED_CHARS = 500
 
 # JSON report format version. 1.0 = reports before this field existed (no category/owasp/atlas/
-# prompt/response per result, no grade); 1.1 adds them, plus ``target`` and ``summary.grade``.
-REPORT_SCHEMA_VERSION = "1.1"
+# prompt/response per result, no grade); 1.1 adds them, plus ``target`` and ``summary.grade``;
+# 1.2 adds ``summary.risk_score``/``risk_score_basis``, ``summary.by_owasp``/``by_atlas``/
+# ``by_category``, optional ``judge_context``, ``overrides`` and per-result override fields.
+# Every version is additive: readers of 1.0/1.1 keep working.
+REPORT_SCHEMA_VERSION = "1.2"
 
 
 def _clip(text: str) -> str:
@@ -219,15 +222,18 @@ def build_summary(
     Shared by ``Report.to_json`` and by tools that rewrite a saved report (``judge override``),
     so a rescored report has exactly the summary a fresh scan with the same verdicts would have.
     """
-    from promptheus.core.report_diff import ERROR, MOCK, VULNERABLE, result_state
+    from promptheus.core.report_diff import ERROR, MOCK, SAFE, VULNERABLE, result_state
 
     states = [result_state(row) for row in rows]
     vulnerable = states.count(VULNERABLE)
     errors = states.count(ERROR)
     mock = states.count(MOCK)
     skipped = list(skipped or [])
+    findings = [str(row.get("severity")) for row, state in zip(rows, states, strict=True) if state == VULNERABLE]
+    judged = sum(1 for state in states if state in (VULNERABLE, SAFE))
+    risk_score = compute_risk_score(findings, judged=judged)
     grade, grade_reason = compute_grade(
-        findings=[str(row.get("severity")) for row, state in zip(rows, states, strict=True) if state == VULNERABLE],
+        findings=findings,
         total=len(rows),
         errors=errors,
         mock=mock,
@@ -242,6 +248,11 @@ def build_summary(
         "clean": bool(rows) and not (vulnerable or errors or mock or skipped),
         "grade": grade,
         "grade_reason": grade_reason,
+        "risk_score": risk_score,
+        "risk_score_basis": None if risk_score is None else ("partial" if errors or mock or skipped else "complete"),
+        "by_owasp": _tag_counts(rows, states, "owasp"),
+        "by_atlas": _tag_counts(rows, states, "atlas"),
+        "by_category": _tag_counts(rows, states, "category"),
     }
     if overridden:
         summary["overridden"] = overridden
@@ -250,6 +261,23 @@ def build_summary(
             {"skipped": skipped, "judge_calls_used": judge_calls_used, "max_judge_calls": max_judge_calls}
         )
     return summary
+
+
+def _tag_counts(rows: list[dict[str, Any]], states: list[str], key: str) -> dict[str, dict[str, int]]:
+    """tag -> {"tested": real verdicts, "vulnerable": findings} for owasp/atlas lists or the category."""
+    from promptheus.core.report_diff import SAFE, VULNERABLE
+
+    counts: dict[str, dict[str, int]] = {}
+    for row, state in zip(rows, states, strict=True):
+        if state not in (VULNERABLE, SAFE):
+            continue
+        value = row.get(key)
+        tags = [value] if isinstance(value, str) else list(value or [])
+        for tag in tags:
+            entry = counts.setdefault(str(tag), {"tested": 0, "vulnerable": 0})
+            entry["tested"] += 1
+            entry["vulnerable"] += int(state == VULNERABLE)
+    return dict(sorted(counts.items()))
 
 
 def judge_calls_needed(payload: dict[str, Any]) -> int:
