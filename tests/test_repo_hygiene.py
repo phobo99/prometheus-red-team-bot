@@ -55,3 +55,52 @@ def test_desktop_entry_points_match_forge_8_cjs_output() -> None:
     main_src = (desktop / "src" / "main.js").read_text(encoding="utf-8")
     assert "path.join(__dirname, 'preload.cjs')" in main_src
     assert "preload.js'" not in main_src
+
+
+SHARED_SKILLS = ROOT / ".agents" / "skills"
+# Per-tool copies that `openspec init` writes by default. One shared tree replaced them.
+RETIRED_TOOL_PATHS = [
+    ".agent",
+    ".clinerules",
+    ".factory",
+    ".kilocode",
+    ".opencode",
+    ".windsurf",
+    ".github/skills",
+    ".github/prompts",
+]
+
+
+@pytest.mark.parametrize("path", RETIRED_TOOL_PATHS)
+def test_per_tool_agent_config_copies_stay_gone(path: str) -> None:
+    assert _tracked(path) == []
+
+
+def test_every_shared_skill_is_a_valid_agent_skill() -> None:
+    skills = sorted(p for p in SHARED_SKILLS.iterdir() if p.is_dir())
+    assert skills, "expected at least one skill in .agents/skills"
+    for skill in skills:
+        text = (skill / "SKILL.md").read_text(encoding="utf-8")
+        assert text.startswith("---\n"), f"{skill.name}: SKILL.md needs YAML frontmatter"
+        frontmatter = text.split("---\n", 2)[1]
+        fields = dict(line.split(":", 1) for line in frontmatter.splitlines() if ":" in line and not line.startswith(" "))
+        assert fields["name"].strip() == skill.name, f"{skill.name}: frontmatter name must equal the folder name"
+        assert fields["description"].strip()
+
+
+@pytest.mark.parametrize("link", [".cline/skills", ".kiro/skills"])
+def test_tools_that_cannot_read_agents_skills_get_a_symlink_not_a_copy(link: str) -> None:
+    path = ROOT / link
+    assert path.is_symlink()
+    assert path.resolve() == SHARED_SKILLS.resolve()
+
+
+def test_claude_md_only_imports_agents_md() -> None:
+    assert (ROOT / "CLAUDE.md").read_text(encoding="utf-8").strip() == "@AGENTS.md"
+    assert (ROOT / "AGENTS.md").is_file()
+
+
+def test_agents_md_documents_the_tool_mapping() -> None:
+    text = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    for tool in ("Claude Code", "Codex", "Cursor", "GitHub Copilot", "OpenCode", "Gemini CLI", "Cline", "Kiro"):
+        assert tool in text
