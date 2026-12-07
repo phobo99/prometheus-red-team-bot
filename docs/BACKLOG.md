@@ -183,7 +183,7 @@ Agreed 2026-12-07. Goal: free, local, bring-your-own-key versions of the feature
 
 ### P1: report enrichment, replay and CI gating
 
-1. [ ] **Report enrichment and grade.** `Report.to_json()` carries `schema_version`, per-result `category`, `owasp`, `atlas`, clipped `prompt`/`response`, and `summary.grade` A-D with a documented rubric (null plus reason when the scan is incomplete).
+1. [x] **Report enrichment and grade.** `Report.to_json()` carries `schema_version`, per-result `category`, `owasp`, `atlas`, clipped `prompt`/`response`, and `summary.grade` A-D with a documented rubric (null plus reason when the scan is incomplete).
 2. [ ] **`promptheus diff OLD.json NEW.json`** (new_vulnerable / fixed / still_vulnerable / new_safe / skipped_or_error; exit 1 on any new_vulnerable) and **`scan --replay-from PREV.json`** (re-run only the payloads that were vulnerable at or above `--replay-min-severity`).
 3. [ ] **SARIF 2.1.0** (`--sarif PATH`), **`--fail-on {critical,high,medium,low,none}`** and a composite GitHub Action (`.github/actions/promptheus-scan`) with a scheduled example in `docs/ci.md`. Replaces "continuous monitoring" with a cron workflow.
 

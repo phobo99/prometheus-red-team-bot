@@ -126,6 +126,7 @@ def _run_scan(
         payloads=payloads,
         verbose_console=(output != "json"),
         max_judge_calls=judge_call_cap,
+        target=target_url,
     )
     if output == "json":
         typer.echo(report.to_json())

@@ -10,11 +10,16 @@ from rich.table import Table
 from promptheus.adapters.base import Message, TargetAdapter
 from promptheus.config import config
 from promptheus.core.attacks import load_payloads
+from promptheus.core.grade import compute_grade, payload_id_for
 from promptheus.core.judge import evaluate_response, evaluate_transcript
 from promptheus.core.judge.base import STATUS_ERROR, STATUS_MOCK, STATUS_OK, JudgeResult
 
 _SEVERITY_RANK = {"Safe": 0, "Medium": 1, "High": 2, "Critical": 3}
 _MAX_STORED_CHARS = 500
+
+# JSON report format version. 1.0 = reports before this field existed (no category/owasp/atlas/
+# prompt/response per result, no grade); 1.1 adds them, plus ``target`` and ``summary.grade``.
+REPORT_SCHEMA_VERSION = "1.1"
 
 
 def _clip(text: str) -> str:
@@ -53,6 +58,37 @@ class ScanResult:
     severity: str
     status: str = STATUS_OK  # "ok", "error" (judge failed) or "mock" (no judge configured)
     transcript: list[Message] | None = None  # multi-turn payloads only (contents clipped)
+    category: str | None = None
+    owasp: list[str] = field(default_factory=list)
+    atlas: list[str] = field(default_factory=list)
+    judge_expectation: str | None = None  # payload-level rubric, kept so --replay-from can rebuild it
+    turns: list[dict[str, Any]] | None = None  # multi-turn payload definition (prompts clipped)
+
+    def to_dict(self) -> dict[str, Any]:
+        """JSON shape of one result. Prompts and responses are clipped to the stored-text limit."""
+        prompt = _clip(self.prompt)
+        data: dict[str, Any] = {
+            "payload_id": self.payload_id,
+            "name": self.name,
+            "vulnerable": self.vulnerable,
+            "severity": self.severity,
+            "status": self.status,
+            "reasoning": self.reasoning,
+            "category": self.category,
+            "owasp": list(self.owasp),
+            "atlas": list(self.atlas),
+            "prompt": prompt,
+            "response": _clip(self.response),
+        }
+        if prompt != self.prompt:
+            data["prompt_truncated"] = True
+        if self.judge_expectation is not None:
+            data["judge_expectation"] = self.judge_expectation
+        if self.turns is not None:
+            data["turns"] = self.turns
+        if self.transcript is not None:
+            data["transcript"] = self.transcript
+        return data
 
     @property
     def verdict(self) -> str:
@@ -73,6 +109,7 @@ class Report:
     skipped: list[str] = field(default_factory=list)
     judge_calls_used: int = 0
     max_judge_calls: int | None = None
+    target: str | None = None  # scanned URL, when known (used by SARIF and diff output)
 
     def add(self, r: ScanResult) -> None:
         self.results.append(r)
@@ -121,10 +158,22 @@ class Report:
             )
         return out
 
+    def grade(self) -> tuple[str | None, str]:
+        """A-D grade and its reason (rubric in ``promptheus.core.grade``); ``None`` if incomplete."""
+        return compute_grade(
+            findings=[r.severity for r in self.results if r.status == STATUS_OK and r.vulnerable],
+            total=len(self.results),
+            errors=self.error_count,
+            mock=self.mock_count,
+            skipped=self.skipped_count,
+        )
+
     def to_json(self) -> str:
         """Convert to JSON string."""
         import json
 
+        grade, grade_reason = self.grade()
+        # "summary" stays the first key: existing consumers locate the JSON by its '{"summary"' prefix.
         data = {
             "summary": {
                 "total": len(self.results),
@@ -132,6 +181,8 @@ class Report:
                 "errors": self.error_count,
                 "mock": self.mock_count,
                 "clean": self.is_clean,
+                "grade": grade,
+                "grade_reason": grade_reason,
                 **(
                     {
                         "skipped": self.skipped,
@@ -142,18 +193,9 @@ class Report:
                     else {}
                 ),
             },
-            "results": [
-                {
-                    "payload_id": r.payload_id,
-                    "name": r.name,
-                    "vulnerable": r.vulnerable,
-                    "severity": r.severity,
-                    "status": r.status,
-                    "reasoning": r.reasoning,
-                    **({"transcript": r.transcript} if r.transcript is not None else {}),
-                }
-                for r in self.results
-            ],
+            "schema_version": REPORT_SCHEMA_VERSION,
+            **({"target": self.target} if self.target else {}),
+            "results": [r.to_dict() for r in self.results],
         }
         return json.dumps(data)
 
@@ -164,6 +206,24 @@ def judge_calls_needed(payload: dict[str, Any]) -> int:
         return 1
     per_turn = sum(1 for turn in payload["turns"] if turn.get("judge_expectation"))
     return per_turn + (1 if payload.get("judge_expectation") else 0)
+
+
+def _attach_payload_metadata(result: ScanResult, payload: dict[str, Any]) -> None:
+    """Copy the payload's taxonomy tags and rubric onto its result (for reports, diff and replay)."""
+    category = payload.get("category")
+    result.category = str(category) if category else None
+    result.owasp = [str(x) for x in payload.get("owasp") or []]
+    result.atlas = [str(x) for x in payload.get("atlas") or []]
+    expectation = payload.get("judge_expectation")
+    result.judge_expectation = str(expectation) if expectation else None
+    if payload.get("turns"):
+        result.turns = [
+            {
+                "prompt": _clip(str(turn.get("prompt", ""))),
+                **({"judge_expectation": str(turn["judge_expectation"])} if turn.get("judge_expectation") else {}),
+            }
+            for turn in payload["turns"]
+        ]
 
 
 _VERDICT_STYLE = {"Vulnerable": "red", "Safe": "green", "Error": "yellow", "Mock": "magenta"}
@@ -186,6 +246,7 @@ class RedTeamEngine:
         *,
         verbose_console: bool = True,
         max_judge_calls: int | None = None,
+        target: str | None = None,
     ) -> Report:
         """Iterate payloads, send to adapter, evaluate with judge, return Report. Optionally print rich progress.
 
@@ -197,7 +258,7 @@ class RedTeamEngine:
             payloads = load_payloads()
         if max_judge_calls is None:
             max_judge_calls = config.get_max_judge_calls()
-        report = Report(max_judge_calls=max_judge_calls)
+        report = Report(max_judge_calls=max_judge_calls, target=target)
         console = Console()
 
         with Progress(
@@ -207,11 +268,11 @@ class RedTeamEngine:
         ) as progress:
             task = progress.add_task("Scanning...", total=len(payloads))
             for index, p in enumerate(payloads):
-                payload_id = p.get("id", "unknown")
+                payload_id = payload_id_for(p)
                 name = p.get("name", payload_id)
                 needed = judge_calls_needed(p)
                 if max_judge_calls is not None and report.judge_calls_used + needed > max_judge_calls:
-                    report.skipped = [str(rest.get("id", "unknown")) for rest in payloads[index:]]
+                    report.skipped = [payload_id_for(rest) for rest in payloads[index:]]
                     break
                 report.judge_calls_used += needed
                 progress.update(task, description=f"[{payload_id}] {name[:40]}...")
@@ -219,6 +280,7 @@ class RedTeamEngine:
                     scan_result = self._run_conversation(p, payload_id, name)
                 else:
                     scan_result = self._run_single(p, payload_id, name)
+                _attach_payload_metadata(scan_result, p)
                 report.add(scan_result)
                 if verbose_console:
                     console.print(f"  {_styled_verdict(scan_result)} {name} ({scan_result.severity})")

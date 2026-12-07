@@ -79,7 +79,15 @@ def test_report_counts_and_clean_flag() -> None:
 def test_to_json_includes_status_and_summary() -> None:
     data = json.loads(Report(results=[_result(), _error(), _mock()]).to_json())
     assert [r["status"] for r in data["results"]] == ["ok", "error", "mock"]
-    assert data["summary"] == {"total": 3, "vulnerable": 0, "errors": 1, "mock": 1, "clean": False}
+    assert data["summary"] == {
+        "total": 3,
+        "vulnerable": 0,
+        "errors": 1,
+        "mock": 1,
+        "clean": False,
+        "grade": None,
+        "grade_reason": "incomplete scan: 1 judge error(s), 1 mock (unjudged) result(s)",
+    }
     assert {"payload_id", "name", "vulnerable", "severity", "reasoning"} <= set(data["results"][0])
 
 
