@@ -31,11 +31,11 @@ def _tokens_match(provided: str, expected: str) -> bool:
     return hmac.compare_digest(provided_b, expected_b)
 
 
-def require_scan_auth(authorization: str | None = Header(default=None)) -> None:
-    """Protect POST /scan.
+def require_api_auth(authorization: str | None = Header(default=None)) -> None:
+    """Protect POST /scan and GET /payloads (everything except /health).
 
     * If PROMPTHEUS_API_TOKEN is set, require ``Authorization: Bearer <token>``.
-    * Otherwise /scan is refused unless PROMPTHEUS_API_ALLOW_UNAUTHENTICATED is
+    * Otherwise these endpoints are refused unless PROMPTHEUS_API_ALLOW_UNAUTHENTICATED is
       a truthy value (1/true/yes/on), intended for explicit local use only.
     """
     token = os.environ.get(API_TOKEN_ENV, "").strip()
@@ -51,7 +51,7 @@ def require_scan_auth(authorization: str | None = Header(default=None)) -> None:
     raise HTTPException(
         status_code=403,
         detail=(
-            "Scan API is disabled until PROMPTHEUS_API_TOKEN is set, "
+            "API is disabled until PROMPTHEUS_API_TOKEN is set, "
             "or set PROMPTHEUS_API_ALLOW_UNAUTHENTICATED=1 for local unauthenticated use."
         ),
     )
@@ -91,7 +91,7 @@ def health() -> dict[str, str]:
 
 
 @app.get("/payloads")
-def list_payloads() -> list[dict[str, Any]]:
+def list_payloads(_: None = Depends(require_api_auth)) -> list[dict[str, Any]]:
     """List available payloads (id, name, category)."""
     payloads = load_payloads()
     return [
@@ -101,7 +101,7 @@ def list_payloads() -> list[dict[str, Any]]:
 
 
 @app.post("/scan", response_model=ScanResponse)
-def run_scan(req: ScanRequest, _: None = Depends(require_scan_auth)) -> ScanResponse:
+def run_scan(req: ScanRequest, _: None = Depends(require_api_auth)) -> ScanResponse:
     """Run red-team scan against target URL. Returns report."""
     url = str(req.target_url)
     try:

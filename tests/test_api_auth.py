@@ -96,3 +96,36 @@ def test_health_stays_open_when_scan_is_locked(monkeypatch) -> None:
     client = TestClient(app)
     assert client.get("/health").status_code == 200
     assert client.post("/scan", json={"target_url": "https://example.com/chat"}).status_code == 401
+
+
+def test_payloads_refused_without_token_or_opt_in() -> None:
+    response = TestClient(app).get("/payloads")
+    assert response.status_code == 403
+    assert "PROMPTHEUS_API_TOKEN" in response.json()["detail"]
+
+
+def test_payloads_rejects_missing_bearer_when_token_set(monkeypatch) -> None:
+    monkeypatch.setenv("PROMPTHEUS_API_TOKEN", "s3cret")
+    assert TestClient(app).get("/payloads").status_code == 401
+
+
+def test_payloads_rejects_wrong_token(monkeypatch) -> None:
+    monkeypatch.setenv("PROMPTHEUS_API_TOKEN", "s3cret")
+    response = TestClient(app).get("/payloads", headers={"Authorization": "Bearer wrong"})
+    assert response.status_code == 401
+
+
+def test_payloads_accepts_bearer_token(monkeypatch) -> None:
+    monkeypatch.setenv("PROMPTHEUS_API_TOKEN", "s3cret")
+    response = TestClient(app).get("/payloads", headers={"Authorization": "Bearer s3cret"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body
+    assert set(body[0]) == {"id", "name", "category"}
+
+
+def test_payloads_allows_explicit_unauthenticated_opt_in(monkeypatch) -> None:
+    monkeypatch.setenv("PROMPTHEUS_API_ALLOW_UNAUTHENTICATED", "1")
+    response = TestClient(app).get("/payloads")
+    assert response.status_code == 200
+    assert response.json()
