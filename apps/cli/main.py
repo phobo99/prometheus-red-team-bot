@@ -4,6 +4,7 @@ import asyncio
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Annotated
 
 import typer
 from rich.console import Console
@@ -16,6 +17,8 @@ from promptheus.config_store import config_exists
 from promptheus.core.attacks import load_payloads
 from promptheus.core.attacks.loader import CATEGORIES, filter_payloads
 from promptheus.core.engine import RedTeamEngine
+from promptheus.core.report_diff import ReportFormatError, diff_reports, load_report
+from promptheus.core.report_diff import format_text as format_diff_text
 from promptheus.diff import (
     get_diff_from_commit_list,
     get_diff_from_commits,
@@ -372,6 +375,34 @@ def pr_review_cmd(
         if result.warnings:
             for w in result.warnings:
                 console.print(f"[yellow]{w}[/yellow]")
+
+
+EXIT_DIFF_NEW_VULNERABLE = 1
+EXIT_DIFF_BAD_INPUT = 2
+
+
+@app.command("diff")
+def diff_cmd(
+    old_report: Annotated[Path, typer.Argument(help="Earlier scan report (JSON from --output json or --save-report)")],
+    new_report: Annotated[Path, typer.Argument(help="Later scan report to compare against OLD")],
+    as_json: bool = typer.Option(False, "--json", help="Print the diff as one JSON object"),
+):
+    """Compare two legacy scan reports by payload id.
+
+    Buckets: new_vulnerable, still_vulnerable, fixed, new_safe, skipped_or_error.
+    Exit codes: 0 = no new vulnerable payloads, 1 = at least one new_vulnerable,
+    2 = a report is missing or not a PROMPTHEUS scan report.
+    """
+    try:
+        old = load_report(old_report)
+        new = load_report(new_report)
+    except ReportFormatError as e:
+        typer.echo(f"Error: {e}", err=True)
+        raise typer.Exit(EXIT_DIFF_BAD_INPUT) from e
+    result = diff_reports(old, new)
+    typer.echo(json.dumps(result.to_dict()) if as_json else format_diff_text(result))
+    if result.has_new_vulnerable:
+        raise typer.Exit(EXIT_DIFF_NEW_VULNERABLE)
 
 
 @app.command("init")
