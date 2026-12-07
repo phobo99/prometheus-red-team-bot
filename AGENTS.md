@@ -22,6 +22,7 @@ pytest                       # full suite, with coverage
 pytest -m unit --no-cov -q   # fast subset
 ruff check promptheus apps tests
 mypy promptheus apps
+python scripts/check_lint_baseline.py   # ruff/mypy ratchet (make lint-baseline); CI runs it
 ```
 
 ## Rules
@@ -31,7 +32,7 @@ mypy promptheus apps
 - **Exit codes** (legacy and agent scans): `0` = scan finished (findings are reported, not an error), `2` = incomplete (judge errors, unrun payloads, agent budget stop), `1` = usage or setup error.
 - Keep the agent-scan cost cap real: `PROMPTHEUS_MAX_SCAN_COST_USD` stops before the next subagent; `PROMPTHEUS_MAX_JUDGE_CALLS` / `--max-judge-calls` caps the legacy scan (see `docs/scanner_config.md`).
 - Conventional commit messages (`feat:`, `fix:`, `docs:`, `test:`, `build:`, ...). Add or adjust tests with every behavior change.
-- Do not mass-fix lint or type findings in unrelated code, and do not add new ones.
+- Lint/type ratchet: `scripts/lint_baseline.json` holds the ruff and mypy counts (total and per rule). CI fails if any goes up. Do not mass-fix unrelated code; when you fix findings, lower the baseline in the same commit with `python scripts/check_lint_baseline.py --update`.
 - `.claude/` is git-ignored and must stay untracked (a test enforces it). Do not commit editor, agent or local-settings folders.
 - Never push this repo's changes to a remote unless the owner asks.
 

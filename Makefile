@@ -1,4 +1,4 @@
-.PHONY: help install install-dev test test-unit test-integration test-e2e test-property test-cov clean lint format type-check
+.PHONY: help install install-dev test test-unit test-integration test-e2e test-property test-cov clean lint format type-check lint-baseline
 
 help:
 	@echo "PROMPTHEUS Development Commands"
@@ -14,6 +14,7 @@ help:
 	@echo "lint             Run linting checks"
 	@echo "format           Format code with black"
 	@echo "type-check       Run type checking with mypy"
+	@echo "lint-baseline    Fail if ruff or mypy findings went up (scripts/lint_baseline.json)"
 	@echo "clean            Clean up generated files"
 
 install:
@@ -49,6 +50,9 @@ format:
 
 type-check:
 	mypy promptheus apps
+
+lint-baseline:
+	python scripts/check_lint_baseline.py
 
 clean:
 	rm -rf .pytest_cache
