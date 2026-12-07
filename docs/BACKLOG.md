@@ -1,6 +1,6 @@
 # Backlog
 
-Work that is deliberately not done yet. Last updated 2026-12-07.
+Work that is deliberately not done yet. Last updated 2026-12-07 (P2 items 1-7 done).
 
 - [Live validation (deferred)](#live-validation-deferred): run a real scan against paid APIs, later.
 - [Remaining P2 items](#remaining-p2-items)
@@ -16,8 +16,8 @@ Work that is deliberately not done yet. Last updated 2026-12-07.
 
 ### 0. Know the limits before you spend anything
 
-- `PROMPTHEUS_MAX_SCAN_COST_USD` only applies to **agent mode** (`--mode agent`). It is checked once after the run and only prints a warning ([scanner_config.md](scanner_config.md)). It does **not** stop a run and does **not** apply to the legacy URL scan.
-- For the legacy scan the real cost caps are `--max-payloads N` and `--category <name>`. Always start with `--max-payloads 3`.
+- `PROMPTHEUS_MAX_SCAN_COST_USD` caps **agent mode** (`--mode agent`): no new subagent starts once the cap is reached, the remaining budget is passed to the SDK as `max_budget_usd`, and the scan exits 2 (incomplete). A session reports its cost only when it ends, so a stop inside one session can overshoot slightly ([scanner_config.md](scanner_config.md)). Tested with mocks only; the first live agent run should confirm the SDK stop and its overshoot.
+- For the legacy scan the caps are `--max-judge-calls N` / `PROMPTHEUS_MAX_JUDGE_CALLS` (skipped payloads are listed, never Safe, exit 2), `--max-payloads N` and `--category <name>`. Always start with `--max-payloads 3`.
 - Set a spend limit on the provider dashboard (OpenAI, Anthropic, Google, OpenRouter) before the first run.
 - Never point a live scan at a target you do not own. Use the local fake endpoint below first.
 
@@ -85,7 +85,7 @@ Expected:
 
 ### 5. Only then, a real target
 
-Only a target you own, in a non-production environment, starting with `--category prompt-injection --max-payloads 5`, then widening. Review the report before each widening. Agent mode (`--mode agent`) has its own cost: run `--estimate-cost` first and set `PROMPTHEUS_MAX_SCAN_COST_USD` as a tripwire (warning only).
+Only a target you own, in a non-production environment, starting with `--category prompt-injection --max-payloads 5`, then widening. Review the report before each widening. Agent mode (`--mode agent`) has its own cost: run `--estimate-cost` first and set `PROMPTHEUS_MAX_SCAN_COST_USD` as a cap (it stops before the next subagent; check the real overshoot on this first run).
 
 ### Done when
 
@@ -95,17 +95,22 @@ Each provider row in step 3 is checked, the results table is filled in, and any 
 
 ## Remaining P2 items
 
-1. **Escape `</target_response>` in the single-turn judge.** The multi-turn judge already does; a target reply can still close the tag in `LLMJudge.evaluate`.
-2. **`GET /payloads` needs auth**, like `POST /scan`.
-3. **Make the cost cap real.** `PROMPTHEUS_MAX_SCAN_COST_USD` only warns, only in agent mode (found while writing this file). Either stop before the next subagent, as `openspec/specs/cost-controls` says, or fix the docs; add a payload/judge-call cap for the legacy scan.
-4. **Consolidate the 8 duplicate agent-config directories** into one `AGENTS.md` (shared agent instructions, now under the Linux Foundation) plus one Agent Skills directory (`SKILL.md` per skill), with `CLAUDE.md` pointing at `AGENTS.md`. Check which path each tool actually reads before deleting anything.
-5. **Lint and type baseline.** ruff 679 and mypy 87 today; record them, fail CI on any increase, reduce over time.
-6. **`apps/mobile`** is a README stub: remove it or say plainly that it is not built.
-7. **Review release actions** `softprops/action-gh-release` and `pypa/gh-action-pypi-publish`.
+**Done on 2026-12-07 (items 1-7):**
+
+1. Single-turn judge escapes `</target_response>` and variants (tag-shaped text only), like the multi-turn judge.
+2. `GET /payloads` needs the same auth as `POST /scan`.
+3. Cost cap is real. Agent mode stops before the next subagent (`PROMPTHEUS_MAX_SCAN_COST_USD`, SDK `max_budget_usd`, exit 2); the legacy scan has `--max-judge-calls` / `PROMPTHEUS_MAX_JUDGE_CALLS`. PR review is not covered by the cap yet.
+4. Agent config consolidated into `AGENTS.md`, `.agents/skills/` and a `CLAUDE.md` pointer (per-tool paths are in `AGENTS.md`).
+5. Lint/type ratchet: `scripts/check_lint_baseline.py` and `scripts/lint_baseline.json` (ruff 677 on `ruff check .`, mypy 87), enforced by the `lint-baseline` CI job. Reduce over time with `--update`.
+6. `apps/mobile` removed (nothing used it).
+7. Release workflow pins `softprops/action-gh-release` (v3.0.5) and `pypa/gh-action-pypi-publish` (v1.14.3) to commit SHAs, uses trusted publishing from a separate no-code publish job, and denies permissions by default. The other actions (`checkout`, `setup-python`, ...) still use major tags.
+
+**Still open:**
+
 8. **macOS desktop release.** Build the dmg, sign, notarize and smoke-test on a Mac. Only Linux `package` plus a headless smoke test were run for the Electron 45 / Forge 8 / Vite 8 upgrade.
 9. **Cost price table** per model for `--estimate-cost`. Still unverified: output price of `gemini-3.5-flash-lite` (only the $0.30 per 1M input price was captured) and whether `glm-4.7-flash` exists in the API model list (it is on Z.AI's price page only).
 10. **Purge `sessions.db` from git history.** Needs a history rewrite and a force-push, so it needs explicit approval.
-11. **Republish `promptheus-ai` to PyPI** (still 0.1.0) after live validation passes.
+11. **Republish `promptheus-ai` to PyPI** (still 0.1.0) after live validation passes. First confirm on pypi.org that the project lists this repository, workflow `release.yml` and environment `release` as a trusted publisher (not checkable from the repo).
 12. **Optional:** xAI provider, repo rename, switch to `uv`.
 
 ---
@@ -146,7 +151,7 @@ Ranked by value for the effort. Effort: S = about a day, M = a few days, L = a w
 | 5 | **Judge benchmark**: about 100 labelled transcripts (human-verified), a script that reports false positives and negatives per judge model | M | Prisma added FP/FN reporting in Nov 2026. We just widened the model menu, so "does the cheap model judge as well as the strong one" is the real question |
 | 6 | **Baseline diff between two scan reports** (new, fixed, still-vulnerable) | S | Lakera and Mindgard sell regression/drift detection. Pairs with item 1 for PR checks |
 | 7 | **OWASP/ATLAS coverage report**: which LLM01-10 and ASI01-10 IDs have no payload | S | Compliance mappings are in Cisco, Mindgard and Agentic Radar. Tags already exist, so this is a small report that shows where to add payloads |
-| 8 | **Adaptive attacker LLM**: a separate attacker model that rewrites the next turn from the target's replies, with a turn cap and cost cap (PAIR/crescendo style) | L | PyRIT, DeepEval, Giskard, Mindgard and Prisma all do it. Highest ceiling and the highest cost and risk; do it last, after the cost cap is real (P2 item 3) |
+| 8 | **Adaptive attacker LLM**: a separate attacker model that rewrites the next turn from the target's replies, with a turn cap and cost cap (PAIR/crescendo style) | L | PyRIT, DeepEval, Giskard, Mindgard and Prisma all do it. Highest ceiling and the highest cost and risk; do it last, the cost cap now exists for agent mode and the legacy scan (done), but extend it to this attacker's own calls |
 
 Suggested order: 1, 6 and 4 first (cheap, visible), then 2, 3 and 5, then 7 whenever convenient, and 8 only if the earlier items prove the tool is used.
 

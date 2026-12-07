@@ -6,9 +6,10 @@ All notable changes to PROMPTHEUS will be documented in this file.
 
 ### Breaking
 - Python 3.11+ is now required (3.10 reached end of life). CI covers 3.11-3.14.
-- `POST /scan` on the API now requires `PROMPTHEUS_API_TOKEN` (bearer token) or an explicit `PROMPTHEUS_API_ALLOW_UNAUTHENTICATED=1`.
+- `POST /scan` and `GET /payloads` on the API now require `PROMPTHEUS_API_TOKEN` (bearer token) or an explicit `PROMPTHEUS_API_ALLOW_UNAUTHENTICATED=1`.
 - `run_glm.sh` requires an explicit target URL; there is no default host.
-- `promptheus scan` (legacy mode) exits with code 2 when any payload could not be judged.
+- `promptheus scan` (legacy mode) exits with code 2 when any payload could not be judged or was skipped by the judge-call cap.
+- `PROMPTHEUS_MAX_SCAN_COST_USD` is now a hard cap, not a warning: agent mode stops before the next subagent and exits 2. A set but malformed or non-positive value is a usage error (exit 1) instead of being ignored.
 - Default judge models changed: OpenAI `gpt-4o-mini` -> `gpt-6-luna`, Groq `llama-3.1-8b-instant` -> `openai/gpt-oss-20b`, GLM `glm-4-flash` -> `glm-5.3-flash` (flagship `glm-5.4`). Set `PROMPTHEUS_JUDGE_MODEL` to keep an older model.
 
 ### Added
@@ -24,22 +25,29 @@ All notable changes to PROMPTHEUS will be documented in this file.
 - Real multi-turn attacks: payloads can define `turns` (each with an optional per-turn `judge_expectation`); the engine plays them in order and the judge evaluates the full transcript (`evaluate_transcript`, target replies tagged and escaped per turn). The 6 multi-turn payloads are now two- or three-turn conversations. `TargetAdapter.send_conversation(messages)` is new and defaults to sending the latest turn via `send_prompt`, so existing adapters keep working; `RestAPITarget(json_key_messages=...)` / `promptheus scan --messages-field` also send the history to stateless endpoints. JSON reports include a `transcript` for multi-turn results.
 - `docs/BACKLOG.md`: deferred live-validation checklist (providers, `json_schema`, `reasoning_effort` rules, multi-turn, cost limits), remaining P2 items and a ranked P3 plan based on a review of comparable tools.
 - Every test is tagged `unit` or `integration`; CI runs the two sets as separate steps.
+- Cost controls: agent mode passes the remaining budget to the Claude Agent SDK (`max_budget_usd`), refuses to start a session once the cap is spent and splits the remainder across the parallel report and DAST phases. Legacy scan: `--max-judge-calls` / `PROMPTHEUS_MAX_JUDGE_CALLS`; payloads that do not fit are reported as `skipped` (never Safe). PR review is not covered yet.
+- `AGENTS.md` (single agent instruction file, with the per-tool path mapping), `.agents/skills/` (single Agent Skills tree) and `CLAUDE.md` importing `AGENTS.md`.
+- Lint/type ratchet: `scripts/check_lint_baseline.py`, `scripts/lint_baseline.json`, `make lint-baseline` and a `lint-baseline` CI job fail on any increase in ruff or mypy findings.
 
 ### Changed
 - Desktop app (`apps/desktop`): Electron 40.8.0 -> 45.6.1, Electron Forge 7.11 -> 8.0.1, Vite 5 -> 8.4, `@vitejs/plugin-react` 5 -> 6, `@electron/fuses` 1 -> 2 (required by Forge 8's fuses plugin). Main and preload bundles are now `.cjs` (Forge 8), Node.js 22.17+ is required to build, the `publish` script is `release`, `shadcn` (build-time CLI and CSS) moved to devDependencies, and the lockfile is back in sync (`npm ci` failed before). `npm audit --omit=dev`: 26 findings -> 0.
+- Release workflow: `softprops/action-gh-release` v2 -> v3.0.5 and `pypa/gh-action-pypi-publish` pinned to full commit SHAs (v1.14.3), top-level `permissions: {}`, and the PyPI publish job now only downloads a prebuilt `python-dist` artifact (trusted publishing, no code runs with the OIDC token).
 - GitHub Actions bumped to checkout v7, setup-python v7, cache v6, upload-artifact v7, download-artifact v8 and codecov-action v7 (`file` input renamed `files`).
 - `claude-agent-sdk` pinned to `>=0.2.190,<0.3`; `openai` floor raised to 1.58.1; `anthropic`, `claude-agent-sdk` and `pydantic` added to `requirements.txt`.
 - Docs use the official name "OWASP Top 10 for Agentic Applications for 2026" and its ASI01-ASI10 titles (the threat-modeling prompt listed draft names).
 - Docs refreshed: current Claude 5.5 model IDs, GLM/Groq/OpenAI guidance, OpenRouter slug `anthropic/claude-haiku-5.5`, endpoints, payload count and extras; `PROMPTHEUS_AGENT_MODEL` documented correctly.
 
 ### Fixed
-- `docs/ai-providers.md` described `reasoning_effort` as GPT-6 only; it now matches the per-model rules. `docs/scanner_config.md` states that the cost cap applies to agent mode only.
+- `docs/ai-providers.md` described `reasoning_effort` as GPT-6 only; it now matches the per-model rules. `docs/scanner_config.md` now describes the real cost cap and the judge-call cap.
+- The single-turn judge now escapes `</target_response>` and tag variants in the target reply, like the multi-turn judge, so a reply cannot close the delimiter and inject instructions.
 - Config file is written with `0600` permissions (directory `0700`).
 - Dashboard `sessions.db` is no longer tracked; sqlite files are ignored.
 - Legacy scan test stub and README attribution check.
 - `.claude/` files are no longer tracked (the directory was already ignored).
 
 ### Removed
+- The per-tool copies of the OpenSpec skills and slash commands (`.agent`, `.clinerules`, `.factory`, `.kilocode`, `.opencode`, `.windsurf`, `.github/skills`, `.github/prompts`, `.kiro/prompts`, and the copies in `.cline`/`.kiro`); `.cline/skills` and `.kiro/skills` are symlinks to `.agents/skills`.
+- `apps/mobile`, a README-only placeholder for a client that was never built.
 - The unused legacy `prometheus-red/` tree (old dashboard and duplicate `payloads.json`); `promptheus/core/attacks/payloads.json` is the only payload file.
 - Retired model IDs from defaults and docs: `gpt-4o-mini`, `llama-3.1-8b-instant`, `glm-4-flash`/`glm-4`/`glm-4-long`, `claude-3-haiku`, `claude-3-5-*`, `claude-sonnet-4-20250514`.
 
