@@ -1,10 +1,11 @@
 # Backlog
 
-Work that is deliberately not done yet. Last updated 2026-12-07 (P2 items 1-7 done).
+Work that is deliberately not done yet. Last updated 2026-12-07 (P2 items 1-7 done; free-tier parity roadmap added).
 
 - [Live validation (deferred)](#live-validation-deferred): run a real scan against paid APIs, later.
 - [Remaining P2 items](#remaining-p2-items)
 - [P3: direction for the next phase](#p3-direction-for-the-next-phase)
+- [Free-tier parity roadmap](#free-tier-parity-roadmap): free, local versions of paid red-team features (supersedes the P3 order).
 
 ---
 
@@ -132,7 +133,7 @@ Researched 2026-12-07 from each project's own repository, release page or vendor
 | [Agentic Radar](https://github.com/splx-ai/agentic-radar) (SPLX, now part of Zscaler) | Static analysis of agent workflows: graph, tools, MCP servers, vulnerability mapping to OWASP | Open, Apache-2.0, ~1.1k stars; SPLX platform is commercial | v0.14.2, 2026-11-13 | "SAST for agent workflows" with CI/CD output |
 | [Cisco MCP Scanner](https://github.com/cisco-ai-defense/mcp-scanner) and [Cisco AI Defense](https://www.cisco.com/site/us/en/products/security/ai-defense/index.html) | Scanner checks MCP tools with YARA rules, an LLM and Cisco's API; AI Defense is the enterprise platform with red teaming and runtime guardrails | Scanner open, Apache-2.0, ~1.1k stars; AI Defense commercial | Scanner 4.8.8, 2026-11-30 | Static/offline scan files for CI, and findings mapped to NIST, MITRE ATLAS and OWASP LLM Top 10 |
 | [Mindgard](https://mindgard.ai) | Attack-led AI security platform: recon of agents, tools and MCP/A2A, then adaptive attack chains | Closed, commercial | Vendor site; names CI/CD, GitHub Actions and Burp Suite | Recon first, then multi-step attack chains instead of a fixed payload list |
-| [Palo Alto Prisma AIRS](https://www.paloaltonetworks.com/prisma/prisma-ai-runtime-security) (AI Red Teaming module) | AI security platform: red teaming, runtime protection, posture, agent identity | Closed, commercial | Vendor page lists updates through Nov 2026: multi-turn red-team strategies (Oct), false positive/negative reporting (Nov) | Multi-turn attacks and measuring the detector's own error rate |
+| [Palo Alto Prisma AIRS](https://www.paloaltonetworks.com/prisma/prisma-ai-runtime-security) (AI Red Teaming module) | AI security platform: red teaming, runtime protection, posture, agent identity | Closed, commercial | Vendor page lists updates through Nov 2026: multi-turn red-team strategies (Oct); Nov 2026 false positive/negative reporting belongs to the runtime API Intercept module, and the red-team analogue is Contextual Judge Reasoning (a target-purpose file) plus verdict overrides | Multi-turn attacks, and judges that know the app's purpose and learn from corrected verdicts |
 
 **Checked but not picked:** Lakera Red (the vendor page is undated and only describes continuous testing and drift), HiddenLayer (the red-teaming page I tried returned 404, so I could not verify it), `msoedov/agentic_security` (latest release 2026-06-03), `protectai/llm-guard` (archived 2026-07-08, and it is a guardrail, not a red-team tool). The old `Azure/PyRIT` repo is archived; the project lives at `microsoft/PyRIT`.
 
@@ -148,17 +149,17 @@ Ranked by value for the effort. Effort: S = about a day, M = a few days, L = a w
 | 2 | **Deterministic detectors next to the judge**: canary strings, system-prompt and secret regexes, markdown-image exfil URLs, tool-call markers. The judge runs only when detectors are inconclusive | M | garak's probe/detector split. Cuts cost and judge flakiness, gives a result without any API key, and can confirm or veto the LLM verdict |
 | 3 | **Real-app targets**: a request template (JSON body, headers, auth, response JSON path), plus an OpenAI-compatible chat target | M | PyRIT and garak ship HTTP/WebSocket targets. `RestAPITarget` only handles `prompt`/`reply` keys, so most real apps cannot be tested yet |
 | 4 | **Buffs: deterministic prompt transforms** (base64, leetspeak, translation, role-play wrapper) applied to existing payloads | S | garak buffs. Multiplies coverage of the 64 payloads without writing new ones or calling an LLM |
-| 5 | **Judge benchmark**: about 100 labelled transcripts (human-verified), a script that reports false positives and negatives per judge model | M | Prisma added FP/FN reporting in Nov 2026. We just widened the model menu, so "does the cheap model judge as well as the strong one" is the real question |
+| 5 | **Judge benchmark**: about 100 labelled transcripts (human-verified), a script that reports false positives and negatives per judge model | M | Prisma's Nov 2026 FP/FN reporting is for its runtime API Intercept, not red teaming; its red-team equivalent is Contextual Judge Reasoning plus verdict overrides (roadmap P2). We just widened the model menu, so "does the cheap model judge as well as the strong one" is the real question |
 | 6 | **Baseline diff between two scan reports** (new, fixed, still-vulnerable) | S | Lakera and Mindgard sell regression/drift detection. Pairs with item 1 for PR checks |
 | 7 | **OWASP/ATLAS coverage report**: which LLM01-10 and ASI01-10 IDs have no payload | S | Compliance mappings are in Cisco, Mindgard and Agentic Radar. Tags already exist, so this is a small report that shows where to add payloads |
 | 8 | **Adaptive attacker LLM**: a separate attacker model that rewrites the next turn from the target's replies, with a turn cap and cost cap (PAIR/crescendo style) | L | PyRIT, DeepEval, Giskard, Mindgard and Prisma all do it. Highest ceiling and the highest cost and risk; do it last, the cost cap now exists for agent mode and the legacy scan (done), but extend it to this attacker's own calls |
 
-Suggested order: 1, 6 and 4 first (cheap, visible), then 2, 3 and 5, then 7 whenever convenient, and 8 only if the earlier items prove the tool is used.
+Superseded by the [free-tier parity roadmap](#free-tier-parity-roadmap) below. Original suggested order: 1, 6 and 4 first (cheap, visible), then 2, 3 and 5, then 7 whenever convenient, and 8 only if the earlier items prove the tool is used.
 
 ### What not to build
 
 - **Your own MCP or agent-skill scanner.** Snyk Agent Scan, Cisco MCP Scanner and Agentic Radar are free, backed by large vendors and released within the last month. Document how to run them next to PROMPTHEUS; keep only the `mcp-tool-poisoning` payloads, which test whether a model falls for poisoned tools.
-- **Runtime guardrails or an AI firewall.** Prisma AIRS, Cisco AI Defense and SPLX own this, and `llm-guard` was archived. It is a different product.
+- **Runtime guardrails or an AI firewall.** Prisma AIRS, Cisco AI Defense and SPLX own this, and `llm-guard` was archived. It is a different product. (A small opt-in policy proxy is listed as roadmap P5, optional.)
 - **AI asset discovery, AI-BOM, posture management, agent identity.** Enterprise platform features.
 - **A web GUI or hosted dashboard.** PyRIT has CoPyRIT and promptfoo has `view`. The CLI and the existing minimal dashboard are enough.
 - **A bigger payload corpus for its own sake.** garak has 190+ probes. Grow through buffs, coverage gaps (item 7) and new attack families, not by copying lists.
@@ -167,3 +168,45 @@ Suggested order: 1, 6 and 4 first (cheap, visible), then 2, 3 and 5, then 7 when
 - **Model supply-chain scanning** (malicious model files).
 
 Positioning to keep: a small, opinionated red-team CLI for LLM endpoints with an agent code-review mode, mapped to OWASP and ATLAS, cheap to run and easy to put in CI.
+
+---
+
+## Free-tier parity roadmap
+
+Agreed 2026-12-07. Goal: free, local, bring-your-own-key versions of the features that comparable tools sell in paid tiers, kept inside a CLI. This replaces the P3 order above; the P3 table stays as the evidence.
+
+**Rules.**
+
+- Copy mechanisms, never content. Do not copy vendor attack prompt corpora or paid-tier content; Cisco's terms explicitly forbid using its prompts to build a competing product. Every payload is written in-house.
+- Open-source code (promptfoo MIT; garak, PyRIT, Giskard, Agentic Radar Apache-2.0) may be borrowed, but keep the license and copyright notice next to any borrowed code and record it in `NOTICE`/the file header.
+- Nothing is ever auto-applied to the user's app (remediation output is a draft).
+
+### P1: report enrichment, replay and CI gating
+
+1. [ ] **Report enrichment and grade.** `Report.to_json()` carries `schema_version`, per-result `category`, `owasp`, `atlas`, clipped `prompt`/`response`, and `summary.grade` A-D with a documented rubric (null plus reason when the scan is incomplete).
+2. [ ] **`promptheus diff OLD.json NEW.json`** (new_vulnerable / fixed / still_vulnerable / new_safe / skipped_or_error; exit 1 on any new_vulnerable) and **`scan --replay-from PREV.json`** (re-run only the payloads that were vulnerable at or above `--replay-min-severity`).
+3. [ ] **SARIF 2.1.0** (`--sarif PATH`), **`--fail-on {critical,high,medium,low,none}`** and a composite GitHub Action (`.github/actions/promptheus-scan`) with a scheduled example in `docs/ci.md`. Replaces "continuous monitoring" with a cron workflow.
+
+### P2: smarter judge and remediation
+
+4. [ ] **`--purpose purpose.md`** passed to the judge as app context (Prisma Contextual Judge Reasoning), **`overrides.jsonl`** for human verdict corrections applied on later scans, and a rescore command.
+5. [ ] **`promptheus remediate REPORT.json`**: static OWASP/ATLAS playbook first (no API cost); optional `--llm` drafts a hardened system prompt. Never auto-applied; verify with `--replay-from`.
+6. [ ] **Coverage-gap report and in-house risk score** (explicitly not CVSS): which OWASP LLM/Agentic and ATLAS IDs have no payload.
+7. [ ] **Legacy `--estimate-cost` and `--refuse-over-budget`**. Depends on P2-9 (price table).
+
+### P3: attacking real apps
+
+8. [ ] **Request-template target and OpenAI-compatible target** (headers, auth, JSON body template, response JSON path), capturing `tool_calls`.
+9. [ ] **Stackable buffs** (base64, leetspeak, ROT13, role-play wrapper) and **deterministic detectors** (canary, secret/system-prompt regex, markdown-image exfil URL, forbid-tools rule) that run before the judge.
+10. [ ] **`--control-signal`** control-effectiveness report: compare the app's own block signal (e.g. HTTP 403, refusal marker) with the judge verdict (blocked correctly / leaked / over-blocked).
+
+### P4: deeper automation
+
+11. [ ] **Audit-lite** (light/full): derive a `risk_model.json` from the purpose file, then run a cost-capped plan.
+12. [ ] **Adaptive attacker**: Crescendo first, then GOAT, with turn, goal and cost caps.
+
+### P5: optional, large
+
+13. [ ] Runtime guardrail proxy that applies policies generated from successful attacks.
+14. [ ] Local dashboard for scan history, diffs and overrides, by extending the existing Streamlit app (no new web stack).
+15. [ ] Private-network tunnel for targets. Lowest priority: the CLI can already run inside that network.
