@@ -28,8 +28,8 @@ _MAX_STORED_CHARS = 500
 # prompt/response per result, no grade); 1.1 adds them, plus ``target`` and ``summary.grade``;
 # 1.2 adds ``summary.risk_score``/``risk_score_basis``, ``summary.by_owasp``/``by_atlas``/
 # ``by_category``, optional ``judge_context``, ``overrides`` and per-result override fields;
-# 1.3 adds per-result ``http_status`` and ``tool_calls`` (clipped, secrets redacted) and a
-# top-level ``target_type``.
+# 1.3 adds per-result ``http_status`` and ``tool_calls`` (clipped, secrets redacted) and
+# top-level ``target_type``/``target_config``.
 # Every version is additive: readers of 1.0/1.1/1.2 keep working.
 REPORT_SCHEMA_VERSION = "1.3"
 _MAX_TOOL_CALLS = 20
@@ -146,6 +146,7 @@ class Report:
     purpose: dict[str, Any] | None = None  # --purpose file: path, sha256, chars, truncated
     overrides: dict[str, Any] | None = None  # --overrides file: path, sha256, applied payload ids
     target_type: str | None = None  # rest, template or openai-chat (schema 1.3)
+    target_config: dict[str, Any] | None = None  # non-secret target settings (template path + sha256, model)
 
     def add(self, r: ScanResult) -> None:
         self.results.append(r)
@@ -220,6 +221,7 @@ class Report:
             "schema_version": REPORT_SCHEMA_VERSION,
             **({"target": self.target} if self.target else {}),
             **({"target_type": self.target_type} if self.target_type else {}),
+            **({"target_config": self.target_config} if self.target_config else {}),
             **({"judge_context": {"purpose": self.purpose}} if self.purpose else {}),
             **({"overrides": self.overrides} if self.overrides else {}),
             "results": rows,

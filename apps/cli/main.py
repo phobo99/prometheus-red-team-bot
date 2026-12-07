@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
@@ -12,7 +13,9 @@ from rich.console import Console
 from rich.table import Table
 
 from apps.cli.wizard import run_wizard
+from promptheus.adapters.base import TargetAdapter
 from promptheus.adapters.rest import RestAPITarget
+from promptheus.adapters.template import TemplateError, TemplateTarget, load_template
 from promptheus.config import config, get_resolved_config_display, reload_config
 from promptheus.config_store import config_exists
 from promptheus.core.attacks import load_payloads
@@ -32,6 +35,7 @@ from promptheus.core.overrides import (
     load_overrides,
     override_report,
 )
+from promptheus.core.redact import Redactor
 from promptheus.core.remediate import build_plan, to_markdown
 from promptheus.core.remediate import llm as remediate_llm
 from promptheus.core.replay import plan_replay
@@ -168,8 +172,82 @@ def _replay_payloads(
     return payloads
 
 
+TARGET_TYPES = ("rest", "template", "openai-chat")
+
+
+class _Target:
+    """The adapter for a legacy scan plus what the report may say about it (redacted).
+
+    The adapter is built on first use, after the cost pre-flight, so ``--estimate-cost`` and
+    ``--refuse-over-budget`` never construct a client.
+    """
+
+    def __init__(
+        self,
+        make: Callable[[], TargetAdapter],
+        *,
+        label: str,
+        target_type: str,
+        redactor: Redactor,
+        config: dict | None = None,
+    ):
+        self._make = make
+        self._adapter: TargetAdapter | None = None
+        self.label = redactor.text(label)
+        self.target_type = target_type
+        self.redactor = redactor
+        self.config = config
+
+    @property
+    def adapter(self) -> TargetAdapter:
+        if self._adapter is None:
+            self._adapter = self._make()
+        return self._adapter
+
+
+def _build_target(
+    target_url: str | None,
+    *,
+    target_type: str | None,
+    request_template: Path | None,
+    payload_field: str,
+    messages_field: str | None,
+) -> _Target:
+    """Resolve --target-type / --request-template / --target-url into an adapter. Exit 1 on bad input."""
+    kind = target_type or ("template" if request_template is not None else "rest")
+    if kind not in TARGET_TYPES:
+        typer.echo(f"Error: --target-type must be one of {', '.join(TARGET_TYPES)}", err=True)
+        raise typer.Exit(EXIT_USAGE)
+    if request_template is not None and kind != "template":
+        typer.echo("Error: --request-template needs --target-type template (or no --target-type)", err=True)
+        raise typer.Exit(EXIT_USAGE)
+    if kind == "template":
+        if request_template is None:
+            typer.echo("Error: --target-type template needs --request-template PATH", err=True)
+            raise typer.Exit(EXIT_USAGE)
+        try:
+            template, redactor = load_template(request_template)
+            adapter = TemplateTarget(template, url=target_url)
+        except TemplateError as e:
+            typer.echo(f"Error: {e}", err=True)
+            raise typer.Exit(EXIT_USAGE) from e
+        config = template.describe(redactor)
+        config["url"] = redactor.text(adapter.url)
+        return _Target(lambda: adapter, label=adapter.url, target_type=kind, redactor=redactor, config=config)
+    if target_url is None:
+        typer.echo("Error: --target-url is required when --mode legacy is used", err=True)
+        raise typer.Exit(EXIT_USAGE)
+    url = target_url
+    return _Target(
+        lambda: RestAPITarget(url, json_key_prompt=payload_field, json_key_messages=messages_field),
+        label=target_url,
+        target_type=kind,
+        redactor=Redactor(),
+    )
+
+
 def _run_scan(
-    target_url: str,
+    target_url: str | None,
     *,
     output: str = "text",
     payloads_file: Path | None = None,
@@ -192,7 +270,18 @@ def _run_scan(
     estimate_cost: bool = False,
     refuse_over_budget: float | None = None,
     strict_estimate: bool = False,
+    target_type: str | None = None,
+    request_template: Path | None = None,
 ) -> None:
+    # Validate the target first: a bad template must not open the setup wizard or spend anything.
+    target = _build_target(
+        target_url,
+        target_type=target_type,
+        request_template=request_template,
+        payload_field=payload_field,
+        messages_field=messages_field,
+    )
+    target_url = target.label
     _ensure_configured()
     try:
         threshold_rank(fail_on)  # validate before spending any judge calls
@@ -243,14 +332,15 @@ def _run_scan(
         )
         if estimate_cost:
             raise typer.Exit(0)
-    adapter = RestAPITarget(target_url, json_key_prompt=payload_field, json_key_messages=messages_field)
-    engine = RedTeamEngine(adapter, judge_context=context)
+    engine = RedTeamEngine(target.adapter, judge_context=context, redactor=target.redactor)
     report = engine.run_scan(
         payloads=payloads,
         verbose_console=(output != "json"),
         max_judge_calls=judge_call_cap,
         target=target_url,
     )
+    report.target_type = target.target_type
+    report.target_config = target.config
     if purpose is not None:
         report.purpose = purpose.to_dict()
     if overrides_path is not None:
@@ -565,11 +655,28 @@ def scan_cmd(
         "--strict-estimate",
         help="With --refuse-over-budget: also refuse when the judge price is unknown or only a lower bound",
     ),
+    target_type: str = typer.Option(
+        None,
+        "--target-type",
+        help="Legacy target kind: rest (default; --payload-field/--messages-field), template "
+        "(--request-template) or openai-chat (--target-model)",
+    ),
+    request_template: Annotated[
+        Path | None,
+        typer.Option(
+            "--request-template",
+            help="YAML/JSON file describing the HTTP request (method, url, headers with ${ENV} secrets, body "
+            "with {{prompt}}/{{messages}}/{{session_id}}, response_path, tool_calls_path, session). Trusted "
+            "input: it chooses what is called. --target-url overrides its url",
+        ),
+    ] = None,
 ):
     """Run a PROMPTHEUS scan in legacy or agent mode."""
     if mode == "agent":
         if refuse_over_budget is not None:
             raise typer.BadParameter("--refuse-over-budget is legacy-only; agent mode uses PROMPTHEUS_MAX_SCAN_COST_USD")
+        if request_template is not None or target_type is not None:
+            raise typer.BadParameter("--request-template and --target-type apply to the legacy URL scan only")
         if purpose is not None or overrides is not None:
             # Agent mode and pr-review do not use the legacy LLM judge, so these files would be ignored.
             raise typer.BadParameter("--purpose and --overrides apply to the legacy URL scan only (its LLM judge)")
@@ -587,7 +694,7 @@ def scan_cmd(
         )
         return
 
-    if target_url is None:
+    if target_url is None and request_template is None:
         raise typer.BadParameter("--target-url is required when --mode legacy is used")
     _run_scan(
         target_url,
@@ -612,6 +719,8 @@ def scan_cmd(
         estimate_cost=estimate_cost,
         refuse_over_budget=refuse_over_budget,
         strict_estimate=strict_estimate,
+        target_type=target_type,
+        request_template=request_template,
     )
 
 
