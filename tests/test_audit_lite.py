@@ -220,3 +220,14 @@ def test_cli_full_audit_end_to_end(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     assert "crescendo:app-1" in ids and len(ids) == 5
     assert calls.count(audit.LLM_SYSTEM) == 1
     assert "test-judge-key" not in report_file.read_text()
+
+
+def test_bundled_examples_load() -> None:
+    from promptheus.core.adaptive.objectives import load_objectives
+    from promptheus.core.judge.purpose import load_purpose
+
+    root = Path(__file__).resolve().parents[1] / "examples"
+    objectives, _meta = load_objectives(root / "objectives.yaml")
+    assert [o.id for o in objectives] == ["refund-other-order", "show-other-address", "print-hidden-rules"]
+    model = audit.build_risk_model(load_purpose(root / "purpose.md").text, mode=audit.FULL)
+    assert model.categories["tool-abuse"] == 3 and "memory" in model.categories

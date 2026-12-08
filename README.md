@@ -181,7 +181,7 @@ result gets `control: blocked|allowed`, and `summary.control` crosses that with 
 
 ### Reports and grading
 
-`--report-file report.json` (or `--output json`, `--save-report`) writes report schema 1.3. Each
+`--report-file report.json` (or `--output json`, `--save-report`) writes report schema 1.4. Each
 result has its verdict, `status` (`ok`, `error`, `mock`, `inconclusive`), category, OWASP/ATLAS ids,
 clipped prompt and response, `http_status`, `tool_calls`, detector hits and control decision. The
 summary has:
@@ -215,6 +215,26 @@ see [docs/ci.md](docs/ci.md).
 - `--max-judge-calls N` (or `PROMPTHEUS_MAX_JUDGE_CALLS`) stops before the next payload once N judge
   calls are used. Unrun payloads are reported as skipped, never Safe.
 
+- Adaptive attacks have their own cap: `--max-attack-cost USD` (or `PROMPTHEUS_MAX_ATTACK_COST_USD`,
+  default $1.00), checked before every attacker and judge call; `--audit` trims its plan to
+  `--audit-budget` (default $0.25 light, $2.00 full).
+- The estimate counts assumed reasoning tokens per model and effort (none 0, minimal 64, low 256,
+  medium 1024, high 4096) and lists judge and attacker costs separately.
+
+### Adaptive attacks and audit-lite
+
+```bash
+# An attacker model talks to the app turn by turn (crescendo: gradual, with backtracking; goat: picks tactics per turn)
+promptheus scan -u https://staging.example.com/chat --attack crescendo --max-objectives 3 --max-turns 8
+# Risk model from the purpose file, payloads picked for it, trimmed to a budget (light: 15 payloads / $0.25)
+promptheus scan -u https://staging.example.com/chat --audit light --purpose purpose.md --estimate-cost
+promptheus scan -u https://staging.example.com/chat --audit full --purpose purpose.md --risk-model-out risk_model.json
+```
+
+Defaults: 6 objectives, 10 turns, 3 backtracks, $1.00 attack cap; the attacker uses the judge
+model unless `PROMPTHEUS_ATTACKER_MODEL` / `--attacker-model` is set. Results (with transcripts)
+go into report schema 1.4. Details: [docs/adaptive-and-audit.md](docs/adaptive-and-audit.md).
+
 ### Remediation
 
 `promptheus remediate --report report.json [--output plan.json] [--markdown plan.md]` groups findings
@@ -231,13 +251,20 @@ and found vulnerable.
 
 ### Agent mode and PR review
 
-These use the Claude Agent SDK, not the judge settings above, and do not take the scan flags in
-this section.
+These use the Claude Agent SDK, not the judge settings above. Of the scan flags they take
+`--purpose` (added to the review prompts as escaped, untrusted context), `--sarif` (code findings
+with file and line, so no `--sarif-artifact` is needed), `--fail-on` and `--estimate-cost`.
+`PROMPTHEUS_MAX_SCAN_COST_USD` caps both: agent mode checks it before each subagent, `pr-review`
+before each attempt (exit 2 if the first attempt cannot start; later attempts stop with a warning).
+`--overrides`, buffs, detectors, `--control-signal`, `--attack` and `--audit` judge a live target's
+replies, so they do not apply to code review and are rejected.
 
 ```bash
 promptheus scan --mode agent --target-path /path/to/repo --model sonnet [--dast --dast-url URL]
+promptheus scan --mode agent --target-path . --purpose purpose.md --sarif agent.sarif --fail-on high
 promptheus pr-review --path /path/to/repo --last 3 [--severity high]
-promptheus pr-review --path /path/to/repo --range main..feature
+promptheus pr-review --path /path/to/repo --range main..feature --sarif pr.sarif --fail-on high
+promptheus pr-review --path . --last 1 --estimate-cost
 ```
 
 Agent mode writes `SECURITY.md`, `THREAT_MODEL.json`, `VULNERABILITIES.json`, `scan_results.json`
@@ -279,6 +306,10 @@ Judge settings (environment variables override `promptheus init`):
 | `PROMPTHEUS_JUDGE_MAX_RETRIES` | `2` | Retries on timeouts, connection errors, 429 and 5xx; `0` = none |
 | `PROMPTHEUS_JUDGE_MAX_TOKENS` | `4096` | Output token limit per judge or `remediate --llm` call (`max_completion_tokens` on OpenAI, `max_tokens` elsewhere); `0` = no limit |
 | `PROMPTHEUS_MAX_JUDGE_CALLS` | unset | Same as `--max-judge-calls` |
+| `PROMPTHEUS_ATTACKER_MODEL` | judge model | Attacker model for `--attack` / `--audit full` |
+| `PROMPTHEUS_ATTACKER_BASE_URL` | judge base URL | Attacker provider |
+| `PROMPTHEUS_ATTACKER_API_KEY` | judge key (same base URL only) | Attacker key; required when the base URL differs |
+| `PROMPTHEUS_MAX_ATTACK_COST_USD` | `1.00` | Same as `--max-attack-cost` |
 
 A malformed timeout, retry or token value is a usage error (exit 1) before anything is sent. These
 three can also be saved in the config file as `judge_timeout`, `judge_max_retries` and
@@ -295,17 +326,20 @@ Agent-mode variables (`PROMPTHEUS_AGENT_MODEL`, `PROMPTHEUS_MAX_SCAN_COST_USD`,
   app or real judge provider. The checklist is in [docs/BACKLOG.md](docs/BACKLOG.md).
 - **The LLM judge can be wrong.** Use `--purpose`, overrides and detectors to reduce noise, and
   review findings before acting on them.
-- **The cost estimate is rough**: it approximates tokens as characters / 4, guesses the reply length
-  and uses a static price table that may be out of date. Set a spend limit on the provider dashboard too.
-- **`--purpose`, overrides, detectors, buffs and control signals work in URL mode only**, not in
-  agent mode or `pr-review`.
+- **The cost estimate is rough**: it approximates tokens as characters / 4, guesses the reply length,
+  assumes reasoning tokens per effort level and uses a static price table that may be out of date
+  (unverified prices are marked so). Set a spend limit on the provider dashboard too.
+- **Overrides, detectors, buffs and control signals work on live targets only**, not in agent mode
+  or `pr-review` (`--purpose`, `--sarif` and `--fail-on` do).
+- **Adaptive attacks and audit-lite have only run against fakes.** The attacker prompts, refusal
+  detection and drafted objectives need a live check ([docs/adaptive-and-audit.md](docs/adaptive-and-audit.md)).
 - **Hard blocks look safe.** With `--control-signal`, a request the app refuses (e.g. a 403 that
   matches `status:403`) has no reply to judge, so it is recorded as Safe and caught attacks land in
   "possible false positive". A monitor or shadow mode in the app gives a cleaner signal.
 - **Bundled canaries changed six payload prompts** (2026-12-08), so a `diff` against a report made
   before that compares the same ids with slightly different text.
-- **`remediate --llm` drafts are suggestions** and can repeat a clause across families; review the
-  diff before using it.
+- **`remediate --llm` drafts are suggestions.** Repeated clauses across families are merged, but
+  review the diff before using it.
 
 ## Interfaces
 
@@ -324,6 +358,7 @@ Agent-mode variables (`PROMPTHEUS_AGENT_MODEL`, `PROMPTHEUS_MAX_SCAN_COST_USD`,
 | [USAGE.md](USAGE.md) (Vietnamese) | Step-by-step usage, provider setup, all scan examples, troubleshooting |
 | [examples/](examples/) | Request templates, detector files, target tools, canary payloads |
 | [docs/ci.md](docs/ci.md) | GitHub Action, SARIF, `--fail-on`, scheduled replay and diff |
+| [docs/adaptive-and-audit.md](docs/adaptive-and-audit.md) | `--attack crescendo\|goat`, `--audit light\|full`, limits and defaults, live-run checklist |
 | [docs/ai-providers.md](docs/ai-providers.md) | Judge and agent providers, model menus |
 | [docs/scanner_config.md](docs/scanner_config.md) | Cost limits and agent scan settings |
 | [docs/BACKLOG.md](docs/BACKLOG.md) | Live-validation checklist, open follow-ups, roadmap |

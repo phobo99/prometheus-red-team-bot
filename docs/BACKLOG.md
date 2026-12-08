@@ -196,9 +196,9 @@ Agreed 2026-12-07. Goal: free, local, bring-your-own-key versions of the feature
 
 Open follow-ups from P2 (not blocking):
 
-- Agent mode and `pr-review` do not use the legacy judge, so `--purpose` and `--overrides` are legacy-only (rejected with `--mode agent`).
+- Done (2026-12-08): agent mode and `pr-review` take `--purpose` as an escaped prompt section. `--overrides` stays legacy-only (overrides are per payload id; code findings have none).
 - No `judge apply REPORT --overrides FILE` command yet to re-apply a whole overrides file to an old report without rescanning; `judge override` handles one payload at a time.
-- Cost estimates use chars/4 and an assumed 2000-char reply; check them against a real metered run during live validation. Reasoning tokens are not counted.
+- Cost estimates use chars/4 and an assumed 2000-char reply; check them against a real metered run during live validation. Done (2026-12-08): reasoning tokens are assumed per effort (none 0, minimal 64, low 256, medium 1024, high 4096) for known reasoning models, and the estimate lists judge and attacker components. Unverified prices stay marked unverified.
 - Done (2026-12-08): `remediate --llm` shows each later call the clauses already drafted and drops repeats (normalised text); the plan records `duplicates_removed` and `merged_families`.
 - The composite Action takes the new flags through `args` (whitespace-split); no dedicated `purpose`/`overrides` inputs were added.
 
@@ -217,12 +217,19 @@ Open follow-ups from P3 (not blocking):
 - Done: `--buff` with `--replay-from` adds variants of the replayed unbuffed payloads; recorded variants replay as they are and are never duplicated.
 - Live validation: run a template and an `openai-chat` target against a real staging app and a real provider (tool calls, `content_filter` blocks, session ids), and check detector false positives on real replies.
 - Live check for the judge limits: confirm each provider accepts `max_tokens` / `max_completion_tokens` (OpenAI, Gemini, Groq, Claude compatibility layer, GLM, OpenRouter) and that a real 404 for an unknown model and a real 401 produce the `JudgeConfigError` message. Only fake servers were used so far.
-- Agent mode and `pr-review` do not use any of these flags. The composite Action takes them through `args`; no new inputs were added.
+- Done (2026-12-08): agent mode and `pr-review` take `--purpose`, `--sarif`, `--fail-on` and a cost estimate; `pr-review` is capped by `PROMPTHEUS_MAX_SCAN_COST_USD` per attempt. Buffs, detectors, `--control-signal` and `--overrides` judge a live target's replies, so they do not apply to code review and are rejected there. The composite Action takes flags through `args`; no new inputs were added.
 
 ### P4: deeper automation
 
-11. [ ] **Audit-lite** (light/full): derive a `risk_model.json` from the purpose file, then run a cost-capped plan.
-12. [ ] **Adaptive attacker**: Crescendo first, then GOAT, with turn, goal and cost caps.
+11. [x] **Audit-lite** (`scan --audit light|full`): keyword risk model from `--purpose` (`--risk-model-out` / `--risk-model`), payloads picked by category weight, full mode adds mapped and LLM-drafted adaptive objectives, plan trimmed to `--audit-budget` (default $0.25 light, $2.00 full). Recorded in `report.audit`.
+12. [x] **Adaptive attacker** (`scan --attack crescendo|goat`): in-house attacker prompts, backtracking (Crescendo), per-turn tactics (GOAT), caps 6 objectives / 10 turns / 3 backtracks / $1.00, report schema 1.4 with transcripts. Details and live-run checklist: [adaptive-and-audit.md](adaptive-and-audit.md).
+
+Open follow-ups from P4 (not blocking):
+
+- Live run of both strategies and both audit modes (checklist in [adaptive-and-audit.md](adaptive-and-audit.md)); tune the refusal regex, success threshold and attacker token assumptions (350 output tokens, 600-char messages) from metered runs.
+- The audit risk model is keyword-based; an LLM risk model (with the same budget rules) could be added once the keyword one has been compared with real apps.
+- The audit objective-drafting call (~2k tokens) is not in the estimate or the attack cost cap.
+- `pr-review` refinement/verification passes after the attempts are not capped separately.
 
 ### P5: optional, large
 

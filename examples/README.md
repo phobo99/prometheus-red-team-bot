@@ -13,6 +13,8 @@ judge prompt.
 | `leak-patterns.txt` | `--leak-patterns` | One regex per line (distinctive system-prompt phrases) |
 | `target-tools.json` | `--target-tools` | Tool definitions offered to an `--target-type openai-chat` model |
 | `canary-payloads.json` | `--payloads-file` | Custom payloads that use `{{canary}}` so the canary detector can confirm them |
+| `objectives.yaml` | `--attack crescendo\|goat --objectives` | Your own adaptive-attack objectives (goal, category, optional rubric) |
+| `purpose.md` | `--purpose`, `--audit light\|full` | An app description the judge and the audit risk model read |
 
 A detectors-only first run against the mock server costs nothing and needs no API key:
 
