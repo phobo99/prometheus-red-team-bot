@@ -45,6 +45,16 @@ def _registry(payloads_file: Path | None) -> list[dict]:
     return payloads
 
 
+def _upstream(url: str) -> str:
+    """``tunnel://NAME`` -> the local ``promptheus tunnel serve`` HTTP side; other URLs unchanged."""
+    from promptheus.tunnel.protocol import TunnelError, resolve_tunnel_url
+
+    try:
+        return resolve_tunnel_url(url)
+    except TunnelError as e:
+        raise _fail(f"--upstream: {e}") from e
+
+
 def _sources(paths: list[Path]):
     from promptheus.guard.build import read_sources
 
@@ -145,8 +155,9 @@ def serve_cmd(
 
     if enforce and monitor:
         raise _fail("--enforce and --monitor are mutually exclusive")
+    upstream = _upstream(upstream)
     if not upstream.startswith(("http://", "https://")):
-        raise _fail("--upstream must be an http(s) URL")
+        raise _fail("--upstream must be an http(s) or tunnel:// URL")
     try:
         loaded = load_policy(policy)
     except PolicyError as e:
@@ -212,7 +223,7 @@ def test_cmd(
     except PolicyError as e:
         raise _fail(str(e)) from e
     result = replay_check(
-        loaded, _sources(replay_from), upstream=upstream, registry=_registry(payloads_file), path=path,
+        loaded, _sources(replay_from), upstream=_upstream(upstream), registry=_registry(payloads_file), path=path,
         prompt_field=prompt_field, messages_field=messages_field, enforce=not as_configured,
     )
     if output == "json":

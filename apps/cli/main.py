@@ -239,7 +239,18 @@ def _build_target(
     system_prompt: Path | None = None,
     target_tools: Path | None = None,
 ) -> _Target:
-    """Resolve --target-type / --request-template / --target-url into an adapter. Exit 1 on bad input."""
+    """Resolve --target-type / --request-template / --target-url into an adapter. Exit 1 on bad input.
+
+    ``tunnel://NAME/path`` URLs go through ``promptheus tunnel serve`` (see docs/tunnel.md).
+    """
+    if target_url and target_url.lower().startswith("tunnel://"):
+        from promptheus.tunnel.protocol import TunnelError, resolve_tunnel_url
+
+        try:
+            target_url = resolve_tunnel_url(target_url)
+        except TunnelError as e:
+            typer.echo(f"Error: --target-url: {e}", err=True)
+            raise typer.Exit(EXIT_USAGE) from e
     kind = target_type or ("template" if request_template is not None else "rest")
     if kind not in TARGET_TYPES:
         typer.echo(f"Error: --target-type must be one of {', '.join(TARGET_TYPES)}", err=True)
@@ -1877,6 +1888,10 @@ app.add_typer(guard_app, name="guard")
 from apps.cli.dashboard_cmd import dashboard_cmd
 
 app.command("dashboard")(dashboard_cmd)
+
+from apps.cli.tunnel_cmd import tunnel_app
+
+app.add_typer(tunnel_app, name="tunnel")
 
 
 if __name__ == "__main__":
