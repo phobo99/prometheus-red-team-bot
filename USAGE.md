@@ -241,6 +241,12 @@ Sai tên model hoặc base URL (provider trả HTTP 404) hay key bị từ chố
 
 Nếu API Judge lỗi, trả output rỗng/không phải JSON/thiếu `vulnerable` (boolean) hoặc `severity` (string), hoặc tự mâu thuẫn (`vulnerable: false` mà severity là Medium/High/Critical, hay `vulnerable: true` mà severity là Safe), payload đó có verdict **Error** (`status: "error"`), **không phải Safe**. Summary in cảnh báo, JSON report có `summary.errors` và `"clean": false`, và `promptheus scan` thoát với **exit code 2**. Chạy Mock (không có key) cũng được gắn nhãn `Mock` và `"clean": false`.
 
+Giới hạn cho mỗi lần gọi judge (cũng có thể lưu trong file config với key `judge_timeout`, `judge_max_retries`, `judge_max_tokens`; giá trị sai = lỗi cách dùng, exit 1, trước khi gửi gì):
+
+- `PROMPTHEUS_JUDGE_TIMEOUT` (mặc định `120` giây; SDK OpenAI mặc định là 600)
+- `PROMPTHEUS_JUDGE_MAX_RETRIES` (mặc định `2`; thử lại khi timeout, lỗi kết nối, 429, 5xx; `0` = không thử lại)
+- `PROMPTHEUS_JUDGE_MAX_TOKENS` (mặc định `4096`; gửi `max_completion_tokens` cho api.openai.com, `max_tokens` cho provider khác; `0` = không giới hạn; provider không nhận tham số này thì tự gửi lại không kèm giới hạn)
+
 Biến tùy chọn: `PROMPTHEUS_JUDGE_RESPONSE_FORMAT` (`auto`/`json_schema`/`json_object`/`none`), `PROMPTHEUS_JUDGE_REASONING_EFFORT` (`auto`/`off`/giá trị như `low`). Mặc định `auto` chỉ gửi giá trị mà provider có tài liệu: `none` cho `gpt-6-luna`, `gpt-6-sol`, `gpt-6.1-terra`; `low` cho `gpt-6.1-sol` và Gemini 3/4; không gửi cho model và provider khác.
 
 ---

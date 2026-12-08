@@ -274,7 +274,14 @@ Judge settings (environment variables override `promptheus init`):
 | `PROMPTHEUS_JUDGE_RESPONSE_FORMAT` | `auto` | `auto`, `json_schema`, `json_object`, `none` |
 | `PROMPTHEUS_JUDGE_REASONING_EFFORT` | `auto` | `auto` (documented values only), `off`, or a value sent as-is |
 | `PROMPTHEUS_JUDGE_MAX_RESPONSE_CHARS` | unset | Truncate long target replies before judging |
+| `PROMPTHEUS_JUDGE_TIMEOUT` | `120` | Seconds per judge request (the OpenAI SDK default would be 600) |
+| `PROMPTHEUS_JUDGE_MAX_RETRIES` | `2` | Retries on timeouts, connection errors, 429 and 5xx; `0` = none |
+| `PROMPTHEUS_JUDGE_MAX_TOKENS` | `4096` | Output token limit per judge or `remediate --llm` call (`max_completion_tokens` on OpenAI, `max_tokens` elsewhere); `0` = no limit |
 | `PROMPTHEUS_MAX_JUDGE_CALLS` | unset | Same as `--max-judge-calls` |
+
+A malformed timeout, retry or token value is a usage error (exit 1) before anything is sent. These
+three can also be saved in the config file as `judge_timeout`, `judge_max_retries` and
+`judge_max_tokens`.
 
 Agent-mode variables (`PROMPTHEUS_AGENT_MODEL`, `PROMPTHEUS_MAX_SCAN_COST_USD`,
 `PROMPTHEUS_SCAN_TIMEOUT_SECONDS`, ...) are in [docs/scanner_config.md](docs/scanner_config.md) and

@@ -216,6 +216,7 @@ Open follow-ups from P3 (not blocking):
 - `blocked_safe` with a hard block (403 page) is only a possible false positive, because the judge never sees what the app would have answered. Guardrails with a monitor mode give a cleaner signal.
 - Done: `--buff` with `--replay-from` adds variants of the replayed unbuffed payloads; recorded variants replay as they are and are never duplicated.
 - Live validation: run a template and an `openai-chat` target against a real staging app and a real provider (tool calls, `content_filter` blocks, session ids), and check detector false positives on real replies.
+- Live check for the judge limits: confirm each provider accepts `max_tokens` / `max_completion_tokens` (OpenAI, Gemini, Groq, Claude compatibility layer, GLM, OpenRouter) and that a real 404 for an unknown model and a real 401 produce the `JudgeConfigError` message. Only fake servers were used so far.
 - Agent mode and `pr-review` do not use any of these flags. The composite Action takes them through `args`; no new inputs were added.
 
 ### P4: deeper automation

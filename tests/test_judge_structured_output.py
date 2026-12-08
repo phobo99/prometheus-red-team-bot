@@ -158,8 +158,10 @@ def test_auth_rate_limit_and_server_errors_do_not_fall_back(status: int) -> None
 
 
 def test_all_variants_rejected_is_an_error_verdict() -> None:
-    judge, _ = _judge(side_effect=[_status_error(400)] * 6)
+    # 3 formats x 2 reasoning settings, each with and then without the token limit.
+    judge, create = _judge(side_effect=[_status_error(400)] * 12)
     assert judge.evaluate("p", "r", "x").status == "error"
+    assert create.call_count == 12
 
 
 def test_env_overrides(monkeypatch: pytest.MonkeyPatch) -> None:

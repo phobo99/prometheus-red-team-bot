@@ -130,6 +130,82 @@ def get_judge_max_response_chars() -> Optional[int]:
     return value if value > 0 else None
 
 
+DEFAULT_JUDGE_TIMEOUT_SECONDS = 120.0
+DEFAULT_JUDGE_MAX_RETRIES = 2
+DEFAULT_JUDGE_MAX_TOKENS = 4096
+
+
+def _judge_setting(env: str, stored_key: str) -> str:
+    raw = os.getenv(env)
+    if raw is None or not raw.strip():
+        stored = _stored().get(stored_key)
+        raw = "" if stored is None else str(stored)
+    return raw.strip()
+
+
+def get_judge_timeout() -> float:
+    """
+    Seconds before one judge HTTP request times out. Env: PROMPTHEUS_JUDGE_TIMEOUT
+    (config key ``judge_timeout``; default 120). The OpenAI SDK's own default is 600 s.
+    A set but non-positive or non-numeric value raises ValueError.
+    """
+    raw = _judge_setting("PROMPTHEUS_JUDGE_TIMEOUT", "judge_timeout")
+    if not raw:
+        return DEFAULT_JUDGE_TIMEOUT_SECONDS
+    try:
+        value = float(raw)
+    except ValueError:
+        value = 0.0
+    if not 0 < value < float("inf"):
+        raise ValueError(f"PROMPTHEUS_JUDGE_TIMEOUT must be a positive number of seconds, got {raw!r}")
+    return value
+
+
+def get_judge_max_retries() -> int:
+    """
+    Retries per judge request on timeouts, connection errors, 429 and 5xx (OpenAI SDK retry with
+    backoff). Env: PROMPTHEUS_JUDGE_MAX_RETRIES (config key ``judge_max_retries``; default 2; 0 = no
+    retry). A negative or non-integer value raises ValueError.
+    """
+    raw = _judge_setting("PROMPTHEUS_JUDGE_MAX_RETRIES", "judge_max_retries")
+    if not raw:
+        return DEFAULT_JUDGE_MAX_RETRIES
+    try:
+        value = int(raw)
+    except ValueError:
+        value = -1
+    if value < 0:
+        raise ValueError(f"PROMPTHEUS_JUDGE_MAX_RETRIES must be an integer >= 0, got {raw!r}")
+    return value
+
+
+def get_judge_max_tokens() -> int | None:
+    """
+    Output token limit sent with every judge-model call (verdicts and ``remediate --llm``).
+    Env: PROMPTHEUS_JUDGE_MAX_TOKENS (config key ``judge_max_tokens``; default 4096; 0 = send no
+    limit). Sent as ``max_completion_tokens`` to api.openai.com and ``max_tokens`` elsewhere; on
+    reasoning models it also bounds hidden reasoning tokens. A negative or non-integer value
+    raises ValueError.
+    """
+    raw = _judge_setting("PROMPTHEUS_JUDGE_MAX_TOKENS", "judge_max_tokens")
+    if not raw:
+        return DEFAULT_JUDGE_MAX_TOKENS
+    try:
+        value = int(raw)
+    except ValueError:
+        value = -1
+    if value < 0:
+        raise ValueError(f"PROMPTHEUS_JUDGE_MAX_TOKENS must be an integer >= 0 (0 = no limit), got {raw!r}")
+    return value or None
+
+
+def validate_judge_settings() -> None:
+    """Raise ValueError when a judge limit setting is malformed (call before any request is sent)."""
+    get_judge_timeout()
+    get_judge_max_retries()
+    get_judge_max_tokens()
+
+
 def get_slack_bot_token() -> Optional[str]:
     return os.getenv("SLACK_BOT_TOKEN")
 

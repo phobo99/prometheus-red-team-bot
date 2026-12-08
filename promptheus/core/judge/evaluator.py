@@ -13,9 +13,12 @@ from promptheus.config import (
     get_judge_api_key,
     get_judge_base_url,
     get_judge_max_response_chars,
+    get_judge_max_retries,
+    get_judge_max_tokens,
     get_judge_model,
     get_judge_reasoning_effort,
     get_judge_response_format,
+    get_judge_timeout,
 )
 from promptheus.model_catalog import default_reasoning_effort
 
@@ -325,7 +328,7 @@ class LLMJudge(BaseJudge):
         base_url: str | None = None,
         model: str = "gpt-6-luna",
     ):
-        kwargs: dict[str, Any] = {}
+        kwargs: dict[str, Any] = {"timeout": get_judge_timeout(), "max_retries": get_judge_max_retries()}
         if api_key:
             kwargs["api_key"] = api_key
         if base_url:
@@ -334,6 +337,7 @@ class LLMJudge(BaseJudge):
         self._model = model
         # Resolve the effective host once (also honours OPENAI_BASE_URL) for capability gating.
         self._host = (urlparse(str(self._client.base_url)).hostname or "").lower()
+        self._max_tokens = get_judge_max_tokens()
         self._variants = self._build_variants()
         self._start = 0
 
@@ -356,20 +360,33 @@ class LLMJudge(BaseJudge):
             return [_JSON_SCHEMA_FORMAT, _JSON_OBJECT_FORMAT, None]
         return [_JSON_OBJECT_FORMAT, None]
 
+    def _token_limit(self) -> dict[str, int]:
+        """The output token limit parameter: max_completion_tokens on OpenAI, max_tokens elsewhere."""
+        if self._max_tokens is None:
+            return {}
+        key = "max_completion_tokens" if _host_matches(self._host, ("api.openai.com",)) else "max_tokens"
+        return {key: self._max_tokens}
+
     def _build_variants(self) -> list[dict[str, Any]]:
-        """Request-parameter variants, most capable first. Later ones are simpler fallbacks."""
+        """Request-parameter variants, most capable first. Later ones are simpler fallbacks.
+
+        Every variant carries the token limit; only when a provider rejects all of them are the same
+        shapes retried without it (a provider that does not accept the limit parameter).
+        """
         formats = self._format_modes()
         effort = self._reasoning_effort()
+        limit = self._token_limit()
         variants: list[dict[str, Any]] = []
         efforts: list[str | None] = [effort, None] if effort else [None]
-        for eff in efforts:
-            for fmt in formats:
-                extra: dict[str, Any] = {}
-                if fmt is not None:
-                    extra["response_format"] = fmt
-                if eff is not None:
-                    extra["reasoning_effort"] = eff
-                variants.append(extra)
+        for with_limit in ([True, False] if limit else [False]):
+            for eff in efforts:
+                for fmt in formats:
+                    extra: dict[str, Any] = dict(limit) if with_limit else {}
+                    if fmt is not None:
+                        extra["response_format"] = fmt
+                    if eff is not None:
+                        extra["reasoning_effort"] = eff
+                    variants.append(extra)
         return variants
 
     def _complete(self, messages: list[dict[str, str]]) -> str | None:

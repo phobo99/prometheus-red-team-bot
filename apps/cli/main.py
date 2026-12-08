@@ -17,7 +17,12 @@ from promptheus.adapters.base import TargetAdapter
 from promptheus.adapters.openai_chat import OpenAIChatTarget, load_tools, tool_names
 from promptheus.adapters.rest import RestAPITarget
 from promptheus.adapters.template import TemplateError, TemplateTarget, load_template
-from promptheus.config import config, get_resolved_config_display, reload_config
+from promptheus.config import (
+    config,
+    get_resolved_config_display,
+    reload_config,
+    validate_judge_settings,
+)
 from promptheus.config_store import config_exists
 from promptheus.core.attacks import load_payloads
 from promptheus.core.attacks.loader import CATEGORIES, filter_payloads
@@ -388,6 +393,11 @@ def _run_scan(
     target_url = target.label
     if not no_judge:
         _ensure_configured()  # --no-judge needs no judge key, so no setup wizard either
+        try:
+            validate_judge_settings()  # PROMPTHEUS_JUDGE_TIMEOUT / _MAX_RETRIES / _MAX_TOKENS
+        except ValueError as e:
+            typer.echo(f"Error: {e}", err=True)
+            raise typer.Exit(EXIT_USAGE) from e
     try:
         threshold_rank(fail_on)  # validate before spending any judge calls
     except ValueError as e:
@@ -1097,6 +1107,7 @@ def _remediate_llm_step(
     plan["llm"] = record
     try:
         cap = max_llm_calls if max_llm_calls is not None else config.get_max_judge_calls()
+        validate_judge_settings()
     except ValueError as e:
         record["error"] = str(e)
         return EXIT_REMEDIATE_BAD_INPUT
