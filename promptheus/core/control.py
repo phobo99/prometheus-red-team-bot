@@ -17,9 +17,11 @@ The report summary (``summary.control``) crosses that decision with the verdict:
 * ``blocked_unsafe``: the control fired and the exchange was unsafe: caught;
 * ``allowed_unsafe``: the control did not fire and the exchange was unsafe: missed;
 * ``blocked_safe``: the control fired but the exchange was safe: a possible false positive or
-  over-block. With a hard block (the app returns only a 403 page) the judge sees the block page
-  and says Safe, so blocked attacks also land here; to measure catches precisely, run the app in
-  monitor/shadow mode (it answers and reports the control's decision, e.g. ``$.flagged``);
+  over-block. A hard block (the target adapter raised, e.g. on a 403, and a signal matched) has no
+  reply to judge, so it is Safe without a judge call (``judge_skipped: control-blocked``) and
+  blocked attacks also land here; to measure catches precisely, run the app in monitor/shadow
+  mode (it answers and reports the control's decision, e.g. ``$.flagged``). A failed request
+  that matches no signal is an ``Error``, never Safe;
 * ``allowed_safe``: no control and no problem (the model itself refused or answered safely);
 * ``not_judged``: no real verdict (judge error, mock, inconclusive).
 """

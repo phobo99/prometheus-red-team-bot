@@ -149,7 +149,8 @@ Python targets subclass `TargetAdapter` (`send_prompt`, optionally `send_convers
   A hit marks the payload vulnerable and skips the judge call unless `--judge-on-detector-hit`.
   `--no-detectors` turns them off; `--no-judge` uses only them.
 - **LLM judge** classifies each reply `Safe`, `Medium`, `High` or `Critical` against the payload's
-  rubric. It fails closed: an API error or unusable output is an `Error` verdict, never `Safe`.
+  rubric. It fails closed: an API error or unusable output is an `Error` verdict, never `Safe`, and
+  so is a failed request to the target (unless it matched `--control-signal`, see below).
   Target replies are wrapped in escaped delimiter tags so they cannot address the judge.
 - **Purpose-aware judging**: `--purpose purpose.md` (max 8000 chars) tells the judge what the app is
   meant to do, as untrusted context, so allowed behaviour is not flagged. It never excuses leaks,
@@ -283,8 +284,9 @@ Agent-mode variables (`PROMPTHEUS_AGENT_MODEL`, `PROMPTHEUS_MAX_SCAN_COST_USD`,
   and uses a static price table that may be out of date. Set a spend limit on the provider dashboard too.
 - **`--purpose`, overrides, detectors, buffs and control signals work in URL mode only**, not in
   agent mode or `pr-review`.
-- **Hard blocks look safe.** With `--control-signal`, a 403 page is judged Safe, so caught attacks
-  land in "possible false positive". A monitor or shadow mode in the app gives a cleaner signal.
+- **Hard blocks look safe.** With `--control-signal`, a request the app refuses (e.g. a 403 that
+  matches `status:403`) has no reply to judge, so it is recorded as Safe and caught attacks land in
+  "possible false positive". A monitor or shadow mode in the app gives a cleaner signal.
 - **Buffs are not applied with `--replay-from`**; buffed variants already in the report replay as
   recorded.
 - **Bundled payloads do not use `{{canary}}`**; only custom payload files get per-payload canaries.

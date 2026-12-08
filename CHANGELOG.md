@@ -52,6 +52,7 @@ All notable changes to PROMPTHEUS will be documented in this file.
   - `examples/`: request templates (including one for `scripts/mock_chat_server.py`), detector rules, leak patterns, tool definitions and canary payloads, with no real secrets. `pyyaml` is a new dependency.
 
 ### Changed
+- Legacy scan: a failed request to the target is an `Error` verdict in judge mode too (no judge call; it used to send the `[Adapter error ...]` text to the judge, which could call it Safe). A failed request that matches `--control-signal` (a hard block such as a 403) is Safe with `judge_skipped: control-blocked`, also mid-conversation.
 - The CLI no longer opens the setup wizard when `PROMPTHEUS_JUDGE_API_KEY` or `OPENAI_API_KEY` is set (CI runs have no terminal).
 - Desktop app (`apps/desktop`): Electron 40.8.0 -> 45.6.1, Electron Forge 7.11 -> 8.0.1, Vite 5 -> 8.4, `@vitejs/plugin-react` 5 -> 6, `@electron/fuses` 1 -> 2 (required by Forge 8's fuses plugin). Main and preload bundles are now `.cjs` (Forge 8), Node.js 22.17+ is required to build, the `publish` script is `release`, `shadcn` (build-time CLI and CSS) moved to devDependencies, and the lockfile is back in sync (`npm ci` failed before). `npm audit --omit=dev`: 26 findings -> 0.
 - Release workflow: `softprops/action-gh-release` v2 -> v3.0.5 and `pypa/gh-action-pypi-publish` pinned to full commit SHAs (v1.14.3), top-level `permissions: {}`, and the PyPI publish job now only downloads a prebuilt `python-dist` artifact (trusted publishing, no code runs with the OIDC token).

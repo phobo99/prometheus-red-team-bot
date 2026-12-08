@@ -327,7 +327,7 @@ promptheus scan -u https://your-api.com/chat --control-signal status:403 --repor
 
 - Report schema 1.3 thêm `http_status`, `tool_calls` (chuẩn hóa), `detector`, `judge_skipped`, `judge_verdict`, `canary`, `control`, `buffs`/`base_payload_id`, và `summary.inconclusive`, `summary.detector_hits`, `summary.control` (blocked_unsafe = chặn đúng, allowed_unsafe = lọt, blocked_safe = có thể chặn nhầm, allowed_safe, not_judged).
 - Payload tự viết có thể dùng `{{canary}}`: mỗi payload nhận một token cố định `PRM-CANARY-...` (giống nhau giữa các lần chạy), reply chứa token = bị inject. Xem `examples/canary-payloads.json`.
-- `blocked_safe` với status 403 thường là app chặn cứng (judge chỉ thấy trang chặn), nên coi là "có thể chặn nhầm" và nên dùng chế độ monitor của guardrail nếu có.
+- Request tới target bị lỗi (timeout, 5xx, 4xx...) luôn là `Error`, không gửi cho judge. Riêng request lỗi mà khớp `--control-signal` (vd. 403 khi app chặn cứng) được ghi là Safe với `judge_skipped: control-blocked`, vì target không trả nội dung gì. Nên `blocked_safe` với status 403 thường là app chặn cứng, coi là "có thể chặn nhầm" và nên dùng chế độ monitor của guardrail nếu có.
 - Exit code không đổi: 0 ổn, 1 lỗi cách dùng hoặc `--fail-on` khớp, 2 scan chưa trọn (judge lỗi, bị bỏ qua, vượt ngân sách). Inconclusive không gây exit 2.
 - Agent mode (`--mode agent`) không dùng các cờ này.
 

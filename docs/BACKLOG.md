@@ -210,7 +210,7 @@ Open follow-ups from P2 (not blocking):
 
 Open follow-ups from P3 (not blocking):
 
-- Single-turn adapter errors still go to the judge as `[Adapter error...]` text in judge mode (legacy behaviour); with `--no-judge` they are errors. Consider failing closed (status `error`) in both modes.
+- Done: single-turn adapter errors fail closed in judge mode too (status `error`, no judge call); a failed request that matches `--control-signal` (hard block) is Safe with `judge_skipped: control-blocked`.
 - Bundled payloads do not use `{{canary}}` yet; only custom payload files get per-payload canary tokens. Adding them changes payload text, so replay baselines would shift.
 - `--control-signal` cannot read response headers yet (status, JSON body and regex only).
 - `blocked_safe` with a hard block (403 page) is only a possible false positive, because the judge never sees what the app would have answered. Guardrails with a monitor mode give a cleaner signal.
