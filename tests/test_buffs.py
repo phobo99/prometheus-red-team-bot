@@ -135,3 +135,31 @@ def test_cli_buff_usage_errors(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) 
     assert bad.exit_code == 1 and "Unknown buff" in bad.output
     single = runner.invoke(cli_app, ["scan", "-u", "http://t.invalid", "--buff", "base64", "--buff-layer"])
     assert single.exit_code == 1 and "at least two" in single.output
+
+
+def test_expand_does_not_duplicate_variants_already_present() -> None:
+    replayed = [P, expand_payloads([P], ["base64"])[1]]  # a report where sp and sp+b64 were both vulnerable
+    ids = [p["id"] for p in expand_payloads(replayed, ["base64", "rot13"])]
+    assert ids == ["sp", "sp+rot13", "sp+b64"]
+
+
+def test_cli_replay_applies_buffs_to_replayed_base_payloads(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    adapter = _cli(monkeypatch)
+    monkeypatch.setattr("promptheus.core.engine.evaluate_response", lambda *a, **k: JudgeResult(True, "bad", "High"))
+    other = dict(P, id="b", prompt="other")
+    (tmp_path / "p.json").write_text(json.dumps([P, other]))
+    base = ["scan", "-u", "http://t.invalid", "--payloads-file", str(tmp_path / "p.json"), "--output", "json"]
+    first = runner.invoke(cli_app, [*base, "--buff", "base64", "--max-payloads", "1", "--report-file", str(tmp_path / "r1.json")])
+    assert first.exit_code == 0, first.output
+    assert [r["payload_id"] for r in json.loads((tmp_path / "r1.json").read_text())["results"]] == ["sp", "sp+b64"]
+    adapter.send_prompt.reset_mock()
+    replay = runner.invoke(
+        cli_app, [*base, "--replay-from", str(tmp_path / "r1.json"), "--buff", "base64,rot13", "--report-file", str(tmp_path / "r2.json")]
+    )
+    assert replay.exit_code == 0, replay.output
+    rows = json.loads((tmp_path / "r2.json").read_text())["results"]
+    # sp gets the new rot13 variant; sp+b64 is replayed as recorded, never buffed twice or duplicated.
+    assert [r["payload_id"] for r in rows] == ["sp", "sp+rot13", "sp+b64"]
+    assert rows[1]["buffs"] == ["rot13"] and rows[1]["base_payload_id"] == "sp"
+    assert adapter.send_prompt.call_count == 3
+    assert "not applied" not in replay.output

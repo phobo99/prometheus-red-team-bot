@@ -423,13 +423,9 @@ def _run_scan(
     else:
         payloads = _load_payloads(payloads_file, max_payloads, categories)
     payloads = [insert_canary(p) for p in payloads]
-    if buff_names and replay_from is not None:
-        typer.echo(
-            "Note: --buff is not applied with --replay-from; buffed variants in the report are replayed as recorded",
-            err=True,
-        )
-    elif buff_names:
+    if buff_names:
         # --max-payloads limits the base payloads; every buff adds a variant (counted by caps and estimates).
+        # With --replay-from only the replayed unbuffed payloads get variants; recorded variants replay as they are.
         payloads = expand_payloads(payloads, buff_names, layer=buff_layer)
     context = JudgeContext(purpose=purpose.text if purpose else None, examples=examples)
     if estimate_cost or refuse_over_budget is not None:

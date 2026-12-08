@@ -214,7 +214,7 @@ Open follow-ups from P3 (not blocking):
 - Bundled payloads do not use `{{canary}}` yet; only custom payload files get per-payload canary tokens. Adding them changes payload text, so replay baselines would shift.
 - Done: `--control-signal header:NAME[==|!=|~=VALUE]` reads response headers (rest, template and openai-chat targets).
 - `blocked_safe` with a hard block (403 page) is only a possible false positive, because the judge never sees what the app would have answered. Guardrails with a monitor mode give a cleaner signal.
-- Buffs are not applied with `--replay-from` (the replayed report already contains the variants).
+- Done: `--buff` with `--replay-from` adds variants of the replayed unbuffed payloads; recorded variants replay as they are and are never duplicated.
 - Live validation: run a template and an `openai-chat` target against a real staging app and a real provider (tool calls, `content_filter` blocks, session ids), and check detector false positives on real replies.
 - Agent mode and `pr-review` do not use any of these flags. The composite Action takes them through `args`; no new inputs were added.
 

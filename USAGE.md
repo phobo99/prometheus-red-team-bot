@@ -311,6 +311,8 @@ promptheus scan --target-type openai-chat -u https://api.example.com/v1 --target
 
 # Buff tất định: mỗi buff là một biến thể riêng (id+b64, id+rot13, id+rp); --buff-layer gộp thành một biến thể
 promptheus scan -u https://your-api.com/chat --buff base64,rot13,roleplay [--buff-layer]
+# Với --replay-from: payload gốc được replay sẽ có thêm biến thể; biến thể đã có trong report chạy lại đúng như cũ, không buff hai lần
+promptheus scan -u https://your-api.com/chat --replay-from report.json --buff rot13
 
 # Detector chạy trước judge: secret (API key, token, private key), canary, ảnh markdown gửi dữ liệu ra ngoài,
 # tool cấm / chuỗi tool cấm / tham số cấm. Có hit = vulnerable, không tốn lượt judge

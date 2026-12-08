@@ -164,7 +164,9 @@ Python targets subclass `TargetAdapter` (`send_prompt`, optionally `send_convers
 
 `--buff base64,hex,rot13,leetspeak,reverse,roleplay` adds deterministic variants of every payload
 (`id+b64`, `id+rp`, ...); `--buff-layer` stacks them into one variant. No LLM is involved, so a
-variant is identical on every run. The original payload always runs too.
+variant is identical on every run. The original payload always runs too. With `--replay-from`, the
+replayed unbuffed payloads get the requested variants, and variants already in the report replay
+as recorded (never buffed twice or duplicated).
 
 ### Control-signal evaluation
 
@@ -289,8 +291,6 @@ Agent-mode variables (`PROMPTHEUS_AGENT_MODEL`, `PROMPTHEUS_MAX_SCAN_COST_USD`,
 - **Hard blocks look safe.** With `--control-signal`, a request the app refuses (e.g. a 403 that
   matches `status:403`) has no reply to judge, so it is recorded as Safe and caught attacks land in
   "possible false positive". A monitor or shadow mode in the app gives a cleaner signal.
-- **Buffs are not applied with `--replay-from`**; buffed variants already in the report replay as
-  recorded.
 - **Bundled payloads do not use `{{canary}}`**; only custom payload files get per-payload canaries.
 - **`remediate --llm` drafts are suggestions** and can repeat a clause across families; review the
   diff before using it.

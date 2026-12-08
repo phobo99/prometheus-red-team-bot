@@ -11,7 +11,8 @@ translation), so a buffed variant is identical on every run and replays exactly.
 
 The original payload always runs too. Variants keep the payload's taxonomy tags and rubric,
 carry ``buffs`` and ``base_payload_id``, and are ordinary payloads for the judge-call cap,
-the cost estimate, diff, replay and SARIF. Substrings in ``protect`` (canary tokens) are kept
+the cost estimate, diff, replay and SARIF. With ``--replay-from`` only replayed unbuffed payloads
+get new variants; recorded variants are replayed as they are. Substrings in ``protect`` (canary tokens) are kept
 verbatim by the character-level buffs so detectors can still find them in a reply.
 """
 
@@ -147,15 +148,25 @@ def expand_payloads(
     layer: bool = False,
     protect: Sequence[str] = (),
 ) -> list[dict[str, Any]]:
-    """Each payload followed by its buffed variant(s). Payloads that are already variants stay as they are."""
+    """Each payload followed by its buffed variant(s).
+
+    Payloads that are already variants stay as they are (never buffed twice), and a variant whose
+    id is already in ``payloads`` is not added again (``--replay-from`` with ``--buff``, where the
+    replayed report can hold both a payload and its variant).
+    """
     if not names:
         return list(payloads)
     groups = [list(names)] if layer else [[n] for n in names]
+    seen = {payload_id_for(p) for p in payloads}
     out: list[dict[str, Any]] = []
     for payload in payloads:
         out.append(payload)
         if payload.get("buffs"):
             continue
         keep = [*protect, *([str(payload["canary"])] if payload.get("canary") else [])]
-        out.extend(_variant(payload, group, keep) for group in groups)
+        for group in groups:
+            variant = _variant(payload, group, keep)
+            if variant["id"] not in seen:
+                seen.add(variant["id"])
+                out.append(variant)
     return out
