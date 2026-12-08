@@ -268,5 +268,11 @@ def to_markdown(plan: dict[str, Any]) -> str:
             lines.append(f"Error: {llm['error']}")
         if llm.get("skipped_families"):
             lines.append(f"Not drafted (call cap): {', '.join(llm['skipped_families'])}")
+        if llm.get("duplicates_removed"):
+            merged = llm.get("merged_families") or []
+            lines.append(
+                f"Duplicate clauses removed across families: {llm['duplicates_removed']}"
+                + (f" (fully covered: {', '.join(merged)})" if merged else "")
+            )
     lines += ["", "## Verify the fix", ""] + [f"    {step}" for step in plan["next_steps"]]
     return "\n".join(lines) + "\n"

@@ -199,7 +199,7 @@ Open follow-ups from P2 (not blocking):
 - Agent mode and `pr-review` do not use the legacy judge, so `--purpose` and `--overrides` are legacy-only (rejected with `--mode agent`).
 - No `judge apply REPORT --overrides FILE` command yet to re-apply a whole overrides file to an old report without rescanning; `judge override` handles one payload at a time.
 - Cost estimates use chars/4 and an assumed 2000-char reply; check them against a real metered run during live validation. Reasoning tokens are not counted.
-- `remediate --llm` makes one call per family, so a finding tagged with two families is drafted twice; consider merging duplicate clauses.
+- Done (2026-12-08): `remediate --llm` shows each later call the clauses already drafted and drops repeats (normalised text); the plan records `duplicates_removed` and `merged_families`.
 - The composite Action takes the new flags through `args` (whitespace-split); no dedicated `purpose`/`overrides` inputs were added.
 
 ### P3: attacking real apps

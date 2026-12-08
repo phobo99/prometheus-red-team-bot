@@ -5,6 +5,12 @@ One call per remediation group (OWASP family) at most, most urgent first, capped
 short bullet list of clauses for that family; the clauses are appended to the user's system
 prompt under a marked section, so the merge itself is deterministic and reviewable.
 
+A finding tagged with two families is part of both groups, so two calls can propose the same
+clause. Each later call is shown the clauses already drafted (and told not to repeat them), and
+clauses that still come back are dropped when their normalised text matches an earlier one
+(case, whitespace, trailing punctuation and Markdown emphasis ignored). A family whose clauses
+were all duplicates is listed under ``merged_families`` instead of getting an empty section.
+
 The system prompt, purpose and evidence are untrusted data inside escaped delimiter tags.
 Fail closed: any API error or unusable output stops the step and no hardened prompt is written.
 Nothing is ever applied to the app.
@@ -30,7 +36,7 @@ STATUS_ERROR = "error"
 
 SECTION_HEADER = "## Security rules (draft from promptheus remediate; review before use)"
 
-_TAGS = ("system_prompt", "app_purpose", "finding_evidence")
+_TAGS = ("system_prompt", "app_purpose", "finding_evidence", "already_drafted")
 _TAG_RE = re.compile(r"<\s*/?\s*(?:" + "|".join(_TAGS) + r")\b[^>]*>", re.IGNORECASE)
 _BULLET_RE = re.compile(r"^\s*(?:[-*\u2022]|\d+[.)])\s+(.*\S)\s*$")
 
@@ -72,7 +78,15 @@ def parse_clauses(text: str) -> list[str]:
     return clauses
 
 
-def build_user_message(group: dict[str, Any], system_prompt: str, purpose: str | None) -> str:
+def normalize_clause(clause: str) -> str:
+    """Comparison key for duplicate clauses: lower case, no emphasis marks, single spaces, no end punctuation."""
+    text = re.sub(r"[*_`]+", "", clause).lower()
+    return " ".join(text.split()).rstrip(" .;:!")
+
+
+def build_user_message(
+    group: dict[str, Any], system_prompt: str, purpose: str | None, already_drafted: list[str] | None = None
+) -> str:
     guidance = "\n".join(
         f"- {a['title']}: {a['detail']}" for a in group["actions"] if a["type"] == "system-prompt-hardening"
     ) or "- (no system-prompt guidance in the playbook; focus on rules the model itself can follow)"
@@ -89,6 +103,12 @@ def build_user_message(group: dict[str, Any], system_prompt: str, purpose: str |
     if purpose:
         parts.append(f"<app_purpose>\n{_escape(_cap(purpose, MAX_PURPOSE_CHARS))}\n</app_purpose>")
     parts.append(f"<finding_evidence>\n{_escape(evidence)}\n</finding_evidence>")
+    if already_drafted:
+        listed = "\n".join(f"- {c}" for c in already_drafted)
+        parts.append(
+            "Clauses already drafted for other families (do not repeat them or close paraphrases; add only what "
+            f"this family still needs):\n<already_drafted>\n{_escape(listed)}\n</already_drafted>"
+        )
     return "\n\n".join(parts)
 
 
@@ -99,6 +119,8 @@ class Draft:
     clauses: dict[str, list[str]] = field(default_factory=dict)
     skipped_families: list[str] = field(default_factory=list)
     error: str | None = None
+    duplicates_removed: int = 0
+    merged_families: list[str] = field(default_factory=list)  # every clause duplicated an earlier family
 
 
 def draft_clauses(
@@ -111,13 +133,15 @@ def draft_clauses(
 ) -> Draft:
     """Ask the model for clauses, one call per group, stopping at ``max_calls``."""
     draft = Draft(status=STATUS_OK)
+    seen: set[str] = set()
+    drafted: list[str] = []
     for group in groups:
         if max_calls is not None and draft.calls >= max_calls:
             draft.skipped_families.append(group["key"])
             continue
         draft.calls += 1
         try:
-            reply = model(SYSTEM_INSTRUCTIONS, build_user_message(group, system_prompt, purpose))
+            reply = model(SYSTEM_INSTRUCTIONS, build_user_message(group, system_prompt, purpose, drafted))
         except Exception as e:  # noqa: BLE001 - fail closed on any provider error
             # JudgeConfigError (wrong model or key) already carries an actionable message.
             detail = str(e) if type(e).__name__ == "JudgeConfigError" else f"{type(e).__name__}: {e}"
@@ -125,7 +149,19 @@ def draft_clauses(
         clauses = parse_clauses(reply)
         if not clauses:
             return Draft(STATUS_ERROR, draft.calls, {}, [], f"{group['key']}: model reply had no bullet clauses")
-        draft.clauses[group["key"]] = clauses
+        unique = []
+        for clause in clauses:
+            key = normalize_clause(clause)
+            if key in seen:
+                draft.duplicates_removed += 1
+                continue
+            seen.add(key)
+            unique.append(clause)
+        if unique:
+            draft.clauses[group["key"]] = unique
+            drafted.extend(unique)
+        else:
+            draft.merged_families.append(group["key"])
     if draft.skipped_families:
         draft.status = STATUS_PARTIAL
     return draft
@@ -139,6 +175,8 @@ def merge_prompt(system_prompt: str, draft: Draft, titles: dict[str, str]) -> st
     for key, clauses in draft.clauses.items():
         lines += ["", f"### {key} {titles.get(key, '')}".rstrip()]
         lines += [f"- {c}" for c in clauses]
+    if draft.merged_families:
+        lines.append(f"<!-- covered by the clauses above (duplicates removed): {', '.join(draft.merged_families)} -->")
     return "\n".join(lines) + "\n"
 
 

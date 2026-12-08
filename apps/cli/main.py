@@ -1120,7 +1120,15 @@ def _remediate_llm_step(
     draft = remediate_llm.draft_clauses(
         plan["groups"], system_prompt=original, purpose=purpose_text, model=text_model.complete_text, max_calls=cap
     )
-    record.update({"status": draft.status, "calls": draft.calls, "skipped_families": draft.skipped_families})
+    record.update(
+        {
+            "status": draft.status,
+            "calls": draft.calls,
+            "skipped_families": draft.skipped_families,
+            "duplicates_removed": draft.duplicates_removed,
+            "merged_families": draft.merged_families,
+        }
+    )
     if draft.status == remediate_llm.STATUS_ERROR:
         record["error"] = draft.error
         return EXIT_REMEDIATE_LLM_FAILED
