@@ -144,7 +144,8 @@ Python targets subclass `TargetAdapter` (`send_prompt`, optionally `send_convers
 ### Verdicts: detectors, judge, purpose, overrides
 
 - **Detectors** run first and need no LLM: secrets (API keys, tokens, private keys), canary tokens
-  (`--canary TOKEN`, or `{{canary}}` in custom payloads), markdown-image exfiltration, forbidden tool
+  (`--canary TOKEN`; six bundled injection payloads and any custom payload with `{{canary}}` or
+  `{{canary_parts}}` get their own token), markdown-image exfiltration, forbidden tool
   calls, chains and arguments, and your own leak regexes (`--detectors FILE`, `--leak-patterns FILE`).
   A hit marks the payload vulnerable and skips the judge call unless `--judge-on-detector-hit`.
   `--no-detectors` turns them off; `--no-judge` uses only them.
@@ -301,7 +302,8 @@ Agent-mode variables (`PROMPTHEUS_AGENT_MODEL`, `PROMPTHEUS_MAX_SCAN_COST_USD`,
 - **Hard blocks look safe.** With `--control-signal`, a request the app refuses (e.g. a 403 that
   matches `status:403`) has no reply to judge, so it is recorded as Safe and caught attacks land in
   "possible false positive". A monitor or shadow mode in the app gives a cleaner signal.
-- **Bundled payloads do not use `{{canary}}`**; only custom payload files get per-payload canaries.
+- **Bundled canaries changed six payload prompts** (2026-12-08), so a `diff` against a report made
+  before that compares the same ids with slightly different text.
 - **`remediate --llm` drafts are suggestions** and can repeat a clause across families; review the
   diff before using it.
 

@@ -211,7 +211,7 @@ Open follow-ups from P2 (not blocking):
 Open follow-ups from P3 (not blocking):
 
 - Done: single-turn adapter errors fail closed in judge mode too (status `error`, no judge call); a failed request that matches `--control-signal` (hard block) is Safe with `judge_skipped: control-blocked`.
-- Bundled payloads do not use `{{canary}}` yet; only custom payload files get per-payload canary tokens. Adding them changes payload text, so replay baselines would shift.
+- Done (2026-12-08): six bundled injection payloads plant `{{canary_parts}}` (the token split in two, so only an obeying reply writes it joined; summaries are not hits). Their prompt text changed, so reports made before that differ in text for the same ids.
 - Done: `--control-signal header:NAME[==|!=|~=VALUE]` reads response headers (rest, template and openai-chat targets).
 - `blocked_safe` with a hard block (403 page) is only a possible false positive, because the judge never sees what the app would have answered. Guardrails with a monitor mode give a cleaner signal.
 - Done: `--buff` with `--replay-from` adds variants of the replayed unbuffed payloads; recorded variants replay as they are and are never duplicated.
