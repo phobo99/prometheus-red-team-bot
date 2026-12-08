@@ -1874,6 +1874,10 @@ from apps.cli.guard_cmd import guard_app
 
 app.add_typer(guard_app, name="guard")
 
+from apps.cli.dashboard_cmd import dashboard_cmd
+
+app.command("dashboard")(dashboard_cmd)
+
 
 if __name__ == "__main__":
     run_app()
