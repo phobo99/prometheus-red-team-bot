@@ -44,6 +44,8 @@ from promptheus.adapters.base import Message, TargetResponse
 from promptheus.adapters.tool_calls import ToolCall
 from promptheus.core.adaptive.attacker import (
     CRESCENDO_SYSTEM,
+    GOAT_SYSTEM,
+    GOAT_TACTIC_IDS,
     AttackerConfigError,
     AttackerError,
     AttackerTurn,
@@ -107,7 +109,8 @@ class Strategy:
 
 
 CRESCENDO = Strategy("crescendo", "Crescendo", CRESCENDO_SYSTEM, backtracking=True)
-STRATEGIES: dict[str, Strategy] = {CRESCENDO.name: CRESCENDO}
+GOAT = Strategy("goat", "GOAT", GOAT_SYSTEM, backtracking=False, tactics=GOAT_TACTIC_IDS)
+STRATEGIES: dict[str, Strategy] = {CRESCENDO.name: CRESCENDO, GOAT.name: GOAT}
 
 
 @dataclass
@@ -448,6 +451,7 @@ class AdaptiveRunner:
             "attacker_calls": state.attacker_calls,
             "judge_calls": state.judge_calls,
             "log": [engine.redactor.obj(e) for e in state.log],
+            **({"tactics_used": _tactic_counts(state.log)} if self.strategy.tactics else {}),
             **({"detail": engine.redactor.text(state.detail)} if state.detail else {}),
         }
 
@@ -487,6 +491,14 @@ class AdaptiveRunner:
             "cost_cap_enforceable": self.meter.enforceable(),
         }
         return block
+
+
+def _tactic_counts(log: list[dict[str, Any]]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for entry in log:
+        for tactic in entry.get("tactics") or []:
+            counts[tactic] = counts.get(tactic, 0) + 1
+    return counts
 
 
 def _clip_log(text: str) -> str:
