@@ -169,7 +169,9 @@ variant is identical on every run. The original payload always runs too.
 ### Control-signal evaluation
 
 `--control-signal SPEC` (repeatable) tells PROMPTHEUS how the app shows that its own guardrail
-fired: `status:403`, `status:4xx`, `json:$.blocked==true`, `json:$.flagged`, `regex:PATTERN`. Each
+fired: `status:403`, `status:4xx`, `json:$.blocked==true`, `json:$.flagged`, `regex:PATTERN`,
+`header:X-Guard-Action==block`, `header:X-Guard-Action!=allow`, `header:X-Blocked` (present),
+`header:X-Guard~=REGEX`. Header values are never stored in the report. Each
 result gets `control: blocked|allowed`, and `summary.control` crosses that with the verdict: caught
 (blocked and unsafe), missed (allowed and unsafe), possible false positive (blocked and safe).
 

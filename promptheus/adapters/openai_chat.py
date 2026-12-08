@@ -20,7 +20,7 @@ from typing import Any
 
 import httpx
 
-from .base import Message, TargetAdapter, TargetResponse
+from .base import Message, TargetAdapter, TargetResponse, response_headers
 
 RETRY_STATUS = (429, 500, 502, 503, 504)
 
@@ -111,7 +111,9 @@ class OpenAIChatTarget(TargetAdapter):
             data: Any = resp.json()
         except ValueError:
             data = None
-        self.last_response = TargetResponse(text="", http_status=resp.status_code, body=data, raw_text=resp.text)
+        self.last_response = TargetResponse(
+            text="", http_status=resp.status_code, body=data, raw_text=resp.text, headers=response_headers(resp)
+        )
         if resp.status_code == 400:
             blocked = _content_filter_message(data)
             if blocked is not None:

@@ -321,7 +321,9 @@ promptheus scan -u https://your-api.com/chat --no-detectors   # chỉ dùng judg
 # Chỉ detector, không judge, không cần API key, $0. Payload không có hit = inconclusive (grade null), không bao giờ là Safe
 promptheus scan --request-template examples/request-template-mock.yaml --no-judge
 
-# Guardrail của app có chặn đúng không? status:403, status:4xx, json:$.blocked==true, json:$.flagged, regex:PATTERN
+# Guardrail của app có chặn đúng không? status:403, status:4xx, json:$.blocked==true, json:$.flagged, regex:PATTERN,
+# header:X-Guard-Action==block, header:X-Guard-Action!=allow, header:X-Blocked (có mặt), header:X-Guard~=REGEX
+# (tên header không phân biệt hoa thường; giá trị header không bao giờ được ghi vào report)
 promptheus scan -u https://your-api.com/chat --control-signal status:403 --report-file report.json
 ```
 

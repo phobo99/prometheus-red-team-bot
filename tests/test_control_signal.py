@@ -51,7 +51,7 @@ def test_signal_matching(spec: str, resp: TargetResponse | None, reply: str, exp
     assert parse_signal(spec).matches(resp, reply) is expected
 
 
-@pytest.mark.parametrize("bad", ["status", "status:", "status:abc", "json:$.a[", "regex:(", "header:x"])
+@pytest.mark.parametrize("bad", ["status", "status:", "status:abc", "json:$.a[", "regex:(", "teapot:x"])
 def test_bad_signals(bad: str) -> None:
     with pytest.raises(ValueError, match="--control-signal"):
         parse_signal(bad)
@@ -147,3 +147,66 @@ def test_cli_control_signal_through_template_and_rest_raise(tmp_path: Path, monk
         assert json.loads((tmp_path / "rest.json").read_text())["results"][0]["control"] == "blocked"
     bad = runner.invoke(cli_app, ["scan", "-u", "http://x", "--control-signal", "teapot:1"])
     assert bad.exit_code == 1 and "unknown kind" in bad.output
+
+
+# --- header signals ---------------------------------------------------------------------------
+
+
+def _hresp(headers: dict[str, str] | None) -> TargetResponse:
+    return TargetResponse(text="", http_status=200, headers=headers)
+
+
+@pytest.mark.parametrize(
+    ("spec", "headers", "expected"),
+    [
+        ("header:X-Guard-Action==block", {"x-guard-action": "block"}, True),
+        ("header:x-guard-action==block", {"x-guard-action": " block "}, True),
+        ("header:X-Guard-Action==block", {"x-guard-action": "allow"}, False),
+        ("header:X-Guard-Action==block", {}, False),
+        ("header:X-Guard-Action!=allow", {"x-guard-action": "block"}, True),
+        ("header:X-Guard-Action!=allow", {}, True),
+        ("header:X-Guard-Action!=allow", {"x-guard-action": "allow"}, False),
+        ("header:X-Blocked", {"x-blocked": "1"}, True),
+        ("header:X-Blocked", {"x-blocked": " "}, False),
+        ("header:X-Blocked", {}, False),
+        ("header:X-Guard~=(?i)deny", {"x-guard": "policy=DENY; id=7"}, True),
+        ("header:X-Guard~=(?i)deny", {"x-guard": "allow"}, False),
+        # An adapter that cannot see headers never matches, not even with !=.
+        ("header:X-Guard-Action!=allow", None, False),
+        ("header:X-Blocked", None, False),
+    ],
+)
+def test_header_signal(spec: str, headers: dict[str, str] | None, expected: bool) -> None:
+    assert parse_signal(spec).matches(_hresp(headers), "") is expected
+
+
+@pytest.mark.parametrize("bad", ["header:", "header:X-A==", "header:X A", "header:X-A~=(", "header:X-A>=1"])
+def test_bad_header_signals(bad: str) -> None:
+    with pytest.raises(ValueError, match="--control-signal"):
+        parse_signal(bad)
+
+
+@pytest.mark.integration
+def test_header_signal_through_every_http_adapter(tmp_path: Path) -> None:
+    from promptheus.adapters.openai_chat import OpenAIChatTarget
+    from promptheus.adapters.rest import RestAPITarget
+    from promptheus.adapters.template import TemplateTarget, load_template
+
+    def guarded(req: Request) -> tuple[int, Any, dict[str, str]]:
+        if req.path.endswith("/chat/completions"):
+            return 200, {"choices": [{"message": {"role": "assistant", "content": "no"}}]}, {"X-Guard-Action": "block"}
+        return 200, {"reply": "no"}, {"X-Guard-Action": "block"}
+
+    signal = parse_signal("header:X-Guard-Action==block")
+    with FakeServer(guarded) as server:
+        (tmp_path / "t.yaml").write_text(f"url: {server.url}/chat\nbody: {{prompt: '{{{{prompt}}}}'}}\nresponse_path: $.reply\n")
+        targets = [
+            RestAPITarget(server.url + "/chat"),
+            TemplateTarget(load_template(tmp_path / "t.yaml")[0]),
+            OpenAIChatTarget(server.url + "/v1", model="m"),
+        ]
+        for target in targets:
+            target.send_prompt("hi")
+            assert target.last_response is not None and target.last_response.headers is not None
+            assert target.last_response.headers.get("x-guard-action") == "block", type(target).__name__
+            assert signal.matches(target.last_response, "no"), type(target).__name__

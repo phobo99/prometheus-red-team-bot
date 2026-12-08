@@ -21,7 +21,9 @@ class TargetResponse:
     and ``tool_calls``, run deterministic detectors and evaluate ``--control-signal``.
     ``body`` is the parsed JSON body (``None`` when the body is not JSON); ``raw_text`` is the
     undecoded body text. ``tool_calls`` is ``None`` when the adapter cannot see tool calls and a
-    list (possibly empty) when it can.
+    list (possibly empty) when it can. ``headers`` holds the response headers with lower-case
+    names (``None`` when the adapter cannot see them); they are used only for
+    ``--control-signal header:...`` and never stored in a report.
     """
 
     text: str
@@ -29,6 +31,12 @@ class TargetResponse:
     body: Any = None
     raw_text: str = ""
     tool_calls: list[Any] | None = None
+    headers: dict[str, str] | None = None
+
+
+def response_headers(resp: Any) -> dict[str, str]:
+    """Lower-cased header names -> value (repeated headers joined with ", ") from an httpx response."""
+    return {str(k).lower(): str(v) for k, v in resp.headers.items()}
 
 
 class TargetAdapter(ABC):

@@ -4,7 +4,7 @@ from typing import Any
 
 import httpx
 
-from .base import Message, TargetAdapter, TargetResponse
+from .base import Message, TargetAdapter, TargetResponse, response_headers
 
 
 class RestAPITarget(TargetAdapter):
@@ -45,7 +45,9 @@ class RestAPITarget(TargetAdapter):
         with httpx.Client(timeout=self._timeout) as client:
             resp = client.post(self._url, json=body)
             # Record the status before raising so --control-signal status:403 still sees a block.
-            self.last_response = TargetResponse(text="", http_status=resp.status_code, raw_text=resp.text)
+            self.last_response = TargetResponse(
+                text="", http_status=resp.status_code, raw_text=resp.text, headers=response_headers(resp)
+            )
             resp.raise_for_status()
             data = resp.json()
             self.last_response.body = data

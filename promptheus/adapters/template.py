@@ -63,7 +63,7 @@ import httpx
 
 from promptheus.core.redact import Redactor
 
-from .base import Message, TargetAdapter, TargetResponse
+from .base import Message, TargetAdapter, TargetResponse, response_headers
 from .paths import PathError, parse_path, resolve
 
 _ENV = re.compile(r"\$\$\{|\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
@@ -428,7 +428,12 @@ class TemplateTarget(TargetAdapter):
             tool_calls = [] if not found or value is None else value if isinstance(value, list) else [value]
         text = reply_text(body, raw_text, t.response_path)
         self.last_response = TargetResponse(
-            text=text, http_status=resp.status_code, body=body, raw_text=raw_text, tool_calls=tool_calls
+            text=text,
+            http_status=resp.status_code,
+            body=body,
+            raw_text=raw_text,
+            tool_calls=tool_calls,
+            headers=response_headers(resp),
         )
         if resp.status_code not in t.accept_status:
             raise TemplateHTTPError(f"HTTP {resp.status_code} from target (not in accept_status)")

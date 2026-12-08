@@ -908,7 +908,7 @@ def scan_cmd(
         typer.Option(
             "--control-signal",
             help="How the app shows its control fired (repeatable): status:403, status:4xx, json:$.blocked==true, "
-            "json:$.flagged, regex:PATTERN. Results get control=blocked|allowed and the summary a "
+            "json:$.flagged, regex:PATTERN, header:X-Guard==block, header:X-Blocked. Results get control=blocked|allowed and the summary a "
             "caught/missed/false-positive table",
         ),
     ] = None,

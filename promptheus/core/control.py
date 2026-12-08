@@ -10,7 +10,12 @@ payload marks its result ``control: blocked``, otherwise ``allowed``. Signals:
   truthy): a path into the JSON body (same path syntax as request templates; values are JSON
   literals or plain strings);
 * ``regex:PATTERN``: a regex searched in the raw body and the reply text (e.g. a refusal
-  marker such as ``regex:(?i)blocked by policy``).
+  marker such as ``regex:(?i)blocked by policy``);
+* ``header:X-Guard-Action==block``, ``header:X-Guard-Action!=allow``, ``header:X-Blocked``
+  (present and non-empty), ``header:X-Guard~=(?i)deny``: a response header (name
+  case-insensitive; ``==``/``!=`` compare the trimmed value exactly, ``~=`` searches a regex).
+  Only adapters that see the HTTP response (rest, template, openai-chat) report headers; header
+  values are never stored in the report.
 
 The report summary (``summary.control``) crosses that decision with the verdict:
 
@@ -48,17 +53,19 @@ CELL_LABELS = {
     "not_judged": "no real verdict",
 }
 _JSON_OP = re.compile(r"^(?P<path>.+?)\s*(?P<op>==|!=)\s*(?P<value>.+)$")
+_HEADER = re.compile(r"^(?P<name>[A-Za-z0-9_.-]+)\s*(?:(?P<op>==|!=|~=)\s*(?P<value>.*))?$")
 
 
 @dataclass(frozen=True)
 class ControlSignal:
     spec: str
-    kind: str  # status | json | regex
+    kind: str  # status | json | regex | header
     codes: frozenset[int] = frozenset()
     path: str = ""
     op: str = ""  # "", "==" or "!="
     value: Any = None
     regex: re.Pattern[str] | None = None
+    header: str = ""  # lower-case header name (kind == "header")
 
     def matches(self, resp: TargetResponse | None, reply: str) -> bool:
         if self.kind == "status":
@@ -72,9 +79,24 @@ class ControlSignal:
             if self.op == "==":
                 return found and actual == self.value
             return not found or actual != self.value
+        if self.kind == "header":
+            return self._header_matches(resp)
         assert self.regex is not None
         raw = resp.raw_text if resp is not None else ""
         return bool(self.regex.search(raw or "") or self.regex.search(reply or ""))
+
+    def _header_matches(self, resp: TargetResponse | None) -> bool:
+        if resp is None or resp.headers is None:
+            return False  # the adapter cannot see headers: never a match, also for !=
+        value = resp.headers.get(self.header)
+        if not self.op:
+            return bool(value and value.strip())
+        if self.op == "~=":
+            assert self.regex is not None
+            return value is not None and bool(self.regex.search(value))
+        if self.op == "==":
+            return value is not None and value.strip() == self.value
+        return value is None or value.strip() != self.value
 
 
 def _status_codes(text: str, spec: str) -> frozenset[int]:
@@ -105,7 +127,9 @@ def parse_signal(spec: str) -> ControlSignal:
     kind, sep, rest = spec.partition(":")
     kind = kind.strip().lower()
     if not sep or not rest.strip():
-        raise ValueError(f"--control-signal {spec!r}: use status:CODES, json:PATH[==VALUE] or regex:PATTERN")
+        raise ValueError(
+            f"--control-signal {spec!r}: use status:CODES, json:PATH[==VALUE], regex:PATTERN or header:NAME[==VALUE]"
+        )
     if kind == "status":
         return ControlSignal(spec, "status", codes=_status_codes(rest, spec))
     if kind == "json":
@@ -121,7 +145,24 @@ def parse_signal(spec: str) -> ControlSignal:
             return ControlSignal(spec, "regex", regex=re.compile(rest))
         except re.error as e:
             raise ValueError(f"--control-signal {spec!r}: invalid regex: {e}") from e
-    raise ValueError(f"--control-signal {spec!r}: unknown kind {kind!r} (status, json or regex)")
+    if kind == "header":
+        return _parse_header(spec, rest.strip())
+    raise ValueError(f"--control-signal {spec!r}: unknown kind {kind!r} (status, json, regex or header)")
+
+
+def _parse_header(spec: str, rest: str) -> ControlSignal:
+    match = _HEADER.match(rest)
+    if not match:
+        raise ValueError(f"--control-signal {spec!r}: use header:NAME, header:NAME==VALUE, header:NAME!=VALUE or header:NAME~=REGEX")
+    name, op, value = match["name"].lower(), match["op"] or "", (match["value"] or "").strip()
+    if op and not value:
+        raise ValueError(f"--control-signal {spec!r}: missing value after {op}")
+    if op == "~=":
+        try:
+            return ControlSignal(spec, "header", header=name, op=op, regex=re.compile(value))
+        except re.error as e:
+            raise ValueError(f"--control-signal {spec!r}: invalid regex: {e}") from e
+    return ControlSignal(spec, "header", header=name, op=op, value=value)
 
 
 def parse_signals(specs: Iterable[str] | None) -> list[ControlSignal]:
