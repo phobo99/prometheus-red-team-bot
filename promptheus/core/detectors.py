@@ -347,7 +347,12 @@ def load_leak_patterns(path: Path) -> tuple[list[Pattern], dict[str, Any]]:
 def apply_file(config: DetectorConfig, path: Path) -> None:
     """Merge a ``--detectors`` file into ``config``. Raises DetectorConfigError."""
     raw, data = _read(path)
-    where = str(path)
+    apply_data(config, data, str(path))
+    config.sources.append(_source(path, raw))
+
+
+def apply_data(config: DetectorConfig, data: Any, where: str) -> None:
+    """Merge an already-parsed detectors mapping (file schema) into ``config``. Raises DetectorConfigError."""
     if not isinstance(data, dict):
         raise DetectorConfigError(f"{where}: the detectors file must be a mapping")
     unknown = set(data) - _KEYS
@@ -376,7 +381,6 @@ def apply_file(config: DetectorConfig, path: Path) -> None:
         else:
             raise DetectorConfigError(f"{where}: image_exfil must be true/false or a mapping")
     config.tool_rules.extend(_tool_rules(data, where))
-    config.sources.append(_source(path, raw))
 
 
 def _tool_rules(data: dict[str, Any], where: str) -> list[ToolRule]:

@@ -1870,5 +1870,10 @@ def run_app() -> None:
     app()
 
 
+from apps.cli.guard_cmd import guard_app
+
+app.add_typer(guard_app, name="guard")
+
+
 if __name__ == "__main__":
     run_app()
