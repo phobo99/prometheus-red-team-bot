@@ -249,6 +249,21 @@ the judge model (one call per family, `--max-llm-calls` caps it) into `--hardene
 LLM 2026, OWASP Agentic 2026 and ATLAS ids the payloads cover, and with a report which were tested
 and found vulnerable.
 
+### Guard proxy, dashboard and tunnel
+
+- `promptheus guard policy --from report.json -o guard-policy.yaml`, then
+  `promptheus guard serve --upstream http://127.0.0.1:8765 --policy guard-policy.yaml`: an opt-in HTTP
+  proxy that blocks replays of the attacks that worked, redacts canaries and secrets in replies and
+  denies tools. Monitor mode (log only) and fail-open by default; `guard test --replay-from` proves
+  it blocks. Details: [docs/guard.md](docs/guard.md).
+- `promptheus dashboard`: the Streamlit app on 127.0.0.1 with usage stats off: history from report
+  files, scan detail with transcripts, diff, overrides, coverage, trends and the guard log.
+  Details: [docs/dashboard.md](docs/dashboard.md).
+- `promptheus tunnel serve` on the scanner and `promptheus tunnel agent --target http://internal:8080
+  --connect wss://scanner:8765` inside a private network; scans use `tunnel://NAME/path`. Outbound
+  only, token auth, TLS, one allowlisted target. Details and simpler alternatives (SSH `-L`,
+  cloudflared, running the CLI inside the network): [docs/tunnel.md](docs/tunnel.md).
+
 ### Agent mode and PR review
 
 These use the Claude Agent SDK, not the judge settings above. Of the scan flags they take
@@ -338,6 +353,9 @@ Agent-mode variables (`PROMPTHEUS_AGENT_MODEL`, `PROMPTHEUS_MAX_SCAN_COST_USD`,
   "possible false positive". A monitor or shadow mode in the app gives a cleaner signal.
 - **Bundled canaries changed six payload prompts** (2026-12-08), so a `diff` against a report made
   before that compares the same ids with slightly different text.
+- **Guard, dashboard and tunnel are tested on 127.0.0.1 only.** The guard proxy buffers replies (no
+  SSE streaming) and its signatures only catch replays and light rewordings. The tunnel has one shared
+  token per relay and no mTLS.
 - **`remediate --llm` drafts are suggestions.** Repeated clauses across families are merged, but
   review the diff before using it.
 
@@ -361,6 +379,9 @@ Agent-mode variables (`PROMPTHEUS_AGENT_MODEL`, `PROMPTHEUS_MAX_SCAN_COST_USD`,
 | [docs/adaptive-and-audit.md](docs/adaptive-and-audit.md) | `--attack crescendo\|goat`, `--audit light\|full`, limits and defaults, live-run checklist |
 | [docs/ai-providers.md](docs/ai-providers.md) | Judge and agent providers, model menus |
 | [docs/scanner_config.md](docs/scanner_config.md) | Cost limits and agent scan settings |
+| [docs/guard.md](docs/guard.md) | Guard proxy: policy, monitor vs enforce, fail open vs closed, audit log |
+| [docs/dashboard.md](docs/dashboard.md) | `promptheus dashboard` pages and where history comes from |
+| [docs/tunnel.md](docs/tunnel.md) | Outbound-only tunnel, security model, alternatives |
 | [docs/BACKLOG.md](docs/BACKLOG.md) | Live-validation checklist, open follow-ups, roadmap |
 | [docs/architecture.md](docs/architecture.md) | Agent-mode pipeline |
 | [docs/architecture-pr-review-pipeline.md](docs/architecture-pr-review-pipeline.md) | PR review flow |

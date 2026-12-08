@@ -369,13 +369,14 @@ promptheus scan -u https://staging.example.com/chat --audit full --risk-model ri
 
 ### 7.2. Dashboard (Streamlit)
 
-Giao diện web: nhập URL → bấm **Start Attack** → xem bảng kết quả (hàng Vulnerable màu đỏ).
-
 ```bash
-streamlit run promptheus/interfaces/dashboard.py
+promptheus dashboard                        # http://127.0.0.1:8501, tắt usage stats
+promptheus dashboard --reports data/reports --port 8600
 ```
 
-Mở trình duyệt theo địa chỉ in ra (thường `http://localhost:8501`). Cần set env Judge (OpenAI/GLM/Ollama/...) như mục 4 nếu muốn đánh giá thật; không set thì vẫn chạy với Mock.
+Các trang: **History** (mọi report JSON tìm thấy, mới nhất trước), **Scan detail** (kết quả + transcript nhiều lượt của report schema 1.4), **Diff** (như `promptheus diff`), **Overrides** (xem `overrides.jsonl` và ghi override mới bằng đúng logic của `judge override`, report được chấm lại), **Coverage**, **Trends** (risk score và grade theo thời gian), **Guard log** (audit log của `guard serve`), **Run scan** (form quét nhanh cũ).
+
+Không có database: lịch sử lấy từ file report (`scan --report-file` hoặc `--save-report` ghi vào `data/reports/`). Thư mục quét: `--reports` / `PROMPTHEUS_DASHBOARD_REPORTS` (nhiều thư mục cách nhau bằng `:`), mặc định `data/reports` và thư mục hiện tại. Report không có timestamp nên thứ tự dùng thời gian sửa file. Chỉ bind 127.0.0.1; dùng host khác sẽ có cảnh báo vì không có đăng nhập. Chi tiết: [docs/dashboard.md](docs/dashboard.md).
 
 ### 7.3. Agent Mode — Quét bảo mật codebase
 
@@ -469,6 +470,31 @@ python -m promptheus.interfaces.slack_bot
 ```
 
 ---
+
+### 7.7. Guard proxy (chặn lại các tấn công đã thành công)
+
+```bash
+promptheus guard policy --from data/reports/scan.json --system-prompt prompt.md -o guard-policy.yaml
+promptheus guard test --policy guard-policy.yaml --replay-from data/reports/scan.json --upstream http://127.0.0.1:8765
+promptheus guard serve --upstream http://127.0.0.1:8765 --policy guard-policy.yaml   # client gọi http://127.0.0.1:8787
+```
+
+- Mặc định **monitor** (chỉ ghi log điều sẽ chặn, không đổi traffic) và **fail-open** (check lỗi thì cho qua, log `error-open`). Đọc log (trang Guard log) rồi mới bật `--enforce`. App rủi ro cao có thể dùng `--fail closed` (trả 503 khi check lỗi) nhưng guard thành điểm lỗi.
+- Policy: chữ ký prompt đã tấn công thành công (block), regex theo category (chỉ log), canary/secret/dòng system prompt trong reply (redact), tool bị cấm (block), LLM check tùy chọn (tắt mặc định).
+- Audit log `guard-audit.jsonl`: không lưu nội dung prompt trừ khi `--log-content`. Reply bị buffer (không stream SSE). Chi tiết: [docs/guard.md](docs/guard.md).
+
+### 7.8. Tunnel (quét app trong mạng nội bộ)
+
+```bash
+promptheus tunnel token                         # export PROMPTHEUS_TUNNEL_TOKEN=... ở cả hai đầu
+promptheus tunnel serve --agent-host 0.0.0.0 --tls-cert cert.pem --tls-key key.pem         # máy scanner
+promptheus tunnel agent --target http://internal:8080 --connect wss://scanner-host:8765 --name app   # trong mạng nội bộ
+promptheus scan -u tunnel://app/chat --report-file r.json
+```
+
+- Agent chỉ kết nối **ra ngoài**; bắt buộc token (so sánh constant-time), TLS bắt buộc khi không phải localhost, chỉ forward tới đúng một target (path không được chứa host, `..`, `//`), mặc định chỉ cho phép `POST` (`--allow-method`, `--allow-path` để mở thêm/thu hẹp).
+- Giới hạn: body 1 MiB, response 4 MiB, 120 request/phút mỗi tunnel, 60 s mỗi request. Audit log ở cả hai đầu (`tunnel-relay-audit.jsonl`, `tunnel-agent-audit.jsonl`), không lưu body.
+- Cách đơn giản hơn nếu có: chạy CLI ngay trong mạng nội bộ, `ssh -L 8080:internal:8080 jump-host`, hoặc cloudflared/Tailscale. Chi tiết: [docs/tunnel.md](docs/tunnel.md).
 
 ## 8. Tóm tắt biến môi trường
 

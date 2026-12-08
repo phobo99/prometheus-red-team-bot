@@ -159,7 +159,7 @@ Superseded by the [free-tier parity roadmap](#free-tier-parity-roadmap) below. O
 ### What not to build
 
 - **Your own MCP or agent-skill scanner.** Snyk Agent Scan, Cisco MCP Scanner and Agentic Radar are free, backed by large vendors and released within the last month. Document how to run them next to PROMPTHEUS; keep only the `mcp-tool-poisoning` payloads, which test whether a model falls for poisoned tools.
-- **Runtime guardrails or an AI firewall.** Prisma AIRS, Cisco AI Defense and SPLX own this, and `llm-guard` was archived. It is a different product. (A small opt-in policy proxy is listed as roadmap P5, optional.)
+- **Runtime guardrails or an AI firewall.** Prisma AIRS, Cisco AI Defense and SPLX own this, and `llm-guard` was archived. It is a different product. (A small opt-in policy proxy built from your own findings exists as `promptheus guard`, P5; it is not a general AI firewall.)
 - **AI asset discovery, AI-BOM, posture management, agent identity.** Enterprise platform features.
 - **A web GUI or hosted dashboard.** PyRIT has CoPyRIT and promptfoo has `view`. The CLI and the existing minimal dashboard are enough.
 - **A bigger payload corpus for its own sake.** garak has 190+ probes. Grow through buffs, coverage gaps (item 7) and new attack families, not by copying lists.
@@ -233,6 +233,19 @@ Open follow-ups from P4 (not blocking):
 
 ### P5: optional, large
 
-13. [ ] Runtime guardrail proxy that applies policies generated from successful attacks.
-14. [ ] Local dashboard for scan history, diffs and overrides, by extending the existing Streamlit app (no new web stack).
-15. [ ] Private-network tunnel for targets. Lowest priority: the CLI can already run inside that network.
+13. [x] **Guard proxy** (`guard policy|serve|test`): policy from reports and remediate plans (prompt signatures, category patterns, canary/secret/system-prompt leak detectors, forbidden tools, optional LLM check off by default), monitor mode and fail-open by default, JSONL audit log, replay check. Details: [guard.md](guard.md).
+14. [x] **Dashboard** (`promptheus dashboard`): history from report files (there is no sessions database), detail with schema 1.4 transcripts, diff, overrides view and form (same code as `judge override`), coverage, risk and grade trends, guard log. Localhost, usage stats off. Details: [dashboard.md](dashboard.md).
+15. [x] **Tunnel** (`tunnel serve|agent|token`, `tunnel://NAME` targets): outbound-only WebSocket relay, constant-time token check, TLS required off loopback, single allowlisted target, method/path allowlists, size and rate limits, audit logs on both ends. Details and alternatives: [tunnel.md](tunnel.md).
+
+Open follow-ups from P5 (not blocking):
+
+- Guard: run monitor mode in front of a real app and measure false positives of the category patterns; SSE streaming pass-through; the LLM check has only run against a mocked model; reload the policy without a restart.
+- Dashboard: only exercised through Streamlit's headless `AppTest`, not clicked in a browser; history ordering uses file modification time because reports carry no timestamp (adding `generated_at` to the report would fix that).
+- Tunnel: tested on 127.0.0.1 with a self-signed certificate only. Not yet: across real networks, through an HTTP proxy (`HTTPS_PROXY` is honoured for non-loopback relays), with a public CA certificate, long-running reconnects. Possible later: per-agent tokens, mTLS, streaming.
+
+Live checks for P5 (add to the run above):
+
+1. `guard serve` in monitor mode in front of the staging app for a day; read the Guard log page; switch to `--enforce` only if `would` matches what you expect. Try `--fail closed` and confirm a 503 when the LLM check is forced to error.
+2. `guard test --replay-from` against staging after a fix: every attack that worked should be blocked or redacted.
+3. `promptheus dashboard` in a browser: open each page with real reports, record one override and check `overrides.jsonl` and the rescored report.
+4. Tunnel across two machines: `tunnel serve --agent-host 0.0.0.0 --tls-cert/--tls-key` with a real certificate, agent in the private network, `scan -u tunnel://app/chat`; check both audit logs, a wrong token (401, agent stops), a GET without `--allow-method GET` (403), and a reconnect after dropping the network.
