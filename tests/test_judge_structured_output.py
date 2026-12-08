@@ -149,7 +149,7 @@ def test_rejected_reasoning_effort_drops_it() -> None:
     assert create.call_args.kwargs["response_format"]["type"] == "json_schema"
 
 
-@pytest.mark.parametrize("status", [401, 403, 429, 500])
+@pytest.mark.parametrize("status", [403, 429, 500])
 def test_auth_rate_limit_and_server_errors_do_not_fall_back(status: int) -> None:
     judge, create = _judge(side_effect=[_status_error(status), _ok()])
     result = judge.evaluate("p", "r", "x")

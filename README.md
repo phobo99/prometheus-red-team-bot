@@ -253,10 +253,12 @@ and [docs/architecture.md](docs/architecture.md).
 |---|---|
 | `0` | Every payload got a real verdict and nothing reached `--fail-on` |
 | `1` | A finding at or above `--fail-on`, or a usage error (bad flag or input file) |
-| `2` | Incomplete: a judge or adapter error, a payload skipped by `--max-judge-calls`, or `--refuse-over-budget` refused. Wins over `1` |
+| `2` | Incomplete: a judge or adapter error, a payload skipped by `--max-judge-calls`, `--refuse-over-budget` refused, or the judge provider rejected the model name or base URL (HTTP 404) or the key (HTTP 401). Wins over `1` |
 
 Mock and inconclusive results (no judge, or `--no-judge` without a hit) do not cause exit 2 but make
-the grade `null`; the GitHub Action fails a mock run unless `allow-mock: true`. `promptheus diff`
+the grade `null`; the GitHub Action fails a mock run unless `allow-mock: true`. On a judge 404 or
+401 the scan stops at the first judge call with a message naming the variable to fix, and writes no
+report. `promptheus diff`
 exits 1 on any `new_vulnerable` and 2 on a bad report; `remediate` exits 2 when the `--llm` step
 failed.
 

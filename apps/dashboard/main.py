@@ -4,6 +4,7 @@ import streamlit as st
 
 from promptheus.adapters.rest import RestAPITarget
 from promptheus.core.engine import RedTeamEngine
+from promptheus.core.judge.evaluator import JudgeConfigError
 
 
 def run() -> None:
@@ -17,7 +18,11 @@ def run() -> None:
         with st.spinner("Running scan..."):
             adapter = RestAPITarget(target_url)
             engine = RedTeamEngine(adapter)
-            report = engine.run_scan(verbose_console=False)
+            try:
+                report = engine.run_scan(verbose_console=False)
+            except JudgeConfigError as e:  # wrong judge model, base URL or key
+                st.error(f"Scan stopped: {e}")
+                return
         import pandas as pd
 
         rows = [

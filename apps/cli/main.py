@@ -35,6 +35,7 @@ from promptheus.core.detectors import (
 from promptheus.core.engine import RedTeamEngine
 from promptheus.core.grade import threshold_rank
 from promptheus.core.judge.base import JudgeContext
+from promptheus.core.judge.evaluator import JudgeConfigError
 from promptheus.core.judge.purpose import PurposeError, load_purpose
 from promptheus.core.overrides import (
     DEFAULT_MAX_EXAMPLES,
@@ -451,12 +452,18 @@ def _run_scan(
         judge_on_detector_hit=judge_on_detector_hit,
         control_signals=signals,
     )
-    report = engine.run_scan(
-        payloads=payloads,
-        verbose_console=(output != "json"),
-        max_judge_calls=judge_call_cap,
-        target=target_url,
-    )
+    try:
+        report = engine.run_scan(
+            payloads=payloads,
+            verbose_console=(output != "json"),
+            max_judge_calls=judge_call_cap,
+            target=target_url,
+        )
+    except JudgeConfigError as e:
+        # Wrong model, base URL or key: every payload would fail the same way. No report is written.
+        typer.echo(f"Error: {e}", err=True)
+        typer.echo("Scan stopped before completion; no report was written.", err=True)
+        raise typer.Exit(EXIT_INCOMPLETE) from e
     report.target_type = target.target_type
     report.target_config = target.config
     report.detectors = detectors.describe()

@@ -237,6 +237,8 @@ Bảng đầy đủ model rẻ/mạnh cho từng provider (OpenAI, Claude, Gemin
 
 ### 6.6. Judge lỗi = fail closed
 
+Sai tên model hoặc base URL (provider trả HTTP 404) hay key bị từ chối (HTTP 401): scan dừng ngay ở lần gọi judge đầu tiên, in lỗi chỉ rõ biến cần sửa (`PROMPTHEUS_JUDGE_MODEL`, `PROMPTHEUS_JUDGE_BASE_URL`, `PROMPTHEUS_JUDGE_API_KEY`), không in traceback, không ghi report, exit code 2. `remediate --llm` ghi cùng thông báo vào `llm.error`.
+
 Nếu API Judge lỗi, trả output rỗng/không phải JSON/thiếu `vulnerable` (boolean) hoặc `severity` (string), hoặc tự mâu thuẫn (`vulnerable: false` mà severity là Medium/High/Critical, hay `vulnerable: true` mà severity là Safe), payload đó có verdict **Error** (`status: "error"`), **không phải Safe**. Summary in cảnh báo, JSON report có `summary.errors` và `"clean": false`, và `promptheus scan` thoát với **exit code 2**. Chạy Mock (không có key) cũng được gắn nhãn `Mock` và `"clean": false`.
 
 Biến tùy chọn: `PROMPTHEUS_JUDGE_RESPONSE_FORMAT` (`auto`/`json_schema`/`json_object`/`none`), `PROMPTHEUS_JUDGE_REASONING_EFFORT` (`auto`/`off`/giá trị như `low`). Mặc định `auto` chỉ gửi giá trị mà provider có tài liệu: `none` cho `gpt-6-luna`, `gpt-6-sol`, `gpt-6.1-terra`; `low` cho `gpt-6.1-sol` và Gemini 3/4; không gửi cho model và provider khác.

@@ -119,7 +119,9 @@ def draft_clauses(
         try:
             reply = model(SYSTEM_INSTRUCTIONS, build_user_message(group, system_prompt, purpose))
         except Exception as e:  # noqa: BLE001 - fail closed on any provider error
-            return Draft(STATUS_ERROR, draft.calls, {}, [], f"{group['key']}: {type(e).__name__}: {e}")
+            # JudgeConfigError (wrong model or key) already carries an actionable message.
+            detail = str(e) if type(e).__name__ == "JudgeConfigError" else f"{type(e).__name__}: {e}"
+            return Draft(STATUS_ERROR, draft.calls, {}, [], f"{group['key']}: {detail}")
         clauses = parse_clauses(reply)
         if not clauses:
             return Draft(STATUS_ERROR, draft.calls, {}, [], f"{group['key']}: model reply had no bullet clauses")

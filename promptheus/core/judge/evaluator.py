@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from typing import Any
 from urllib.parse import urlparse
 
-from openai import APIStatusError, OpenAI
+from openai import APIStatusError, AuthenticationError, OpenAI
 
 from promptheus.adapters.base import Message
 from promptheus.config import (
@@ -163,6 +163,43 @@ def _normalize_severity(raw: Any, *, vulnerable: bool) -> str:
 
 class JudgeParseError(ValueError):
     """The judge returned output that is not a valid verdict."""
+
+
+class JudgeConfigError(RuntimeError):
+    """The judge provider rejected the configuration itself (unknown model or wrong base URL, bad key).
+
+    Every later call would fail the same way, so callers stop instead of recording one Error per
+    payload. The message is actionable and never contains the API key.
+    """
+
+
+_MAX_PROVIDER_DETAIL = 200
+
+
+def _provider_detail(e: APIStatusError) -> str:
+    body = e.body
+    message = body.get("message") if isinstance(body, dict) else None
+    if not isinstance(message, str):
+        message = e.message
+    message = " ".join(str(message).split())
+    return message[:_MAX_PROVIDER_DETAIL] + ("..." if len(message) > _MAX_PROVIDER_DETAIL else "")
+
+
+def _config_error(e: APIStatusError, *, model: str, host: str) -> JudgeConfigError | None:
+    """A JudgeConfigError for HTTP 404 (model or endpoint not found) and 401 (key rejected), else None."""
+    if e.status_code == 404:
+        return JudgeConfigError(
+            f"judge model {model!r} or endpoint not found at {host or 'the default OpenAI API'} (HTTP 404). "
+            "Check PROMPTHEUS_JUDGE_MODEL and PROMPTHEUS_JUDGE_BASE_URL, or run 'promptheus init' to pick a "
+            f"listed model. Provider said: {_provider_detail(e)}"
+        )
+    if e.status_code == 401 or isinstance(e, AuthenticationError):
+        # The provider message can echo part of the key, so it is not repeated.
+        return JudgeConfigError(
+            f"judge API key rejected by {host or 'the default OpenAI API'} (HTTP 401). Check "
+            "PROMPTHEUS_JUDGE_API_KEY (or OPENAI_API_KEY) belongs to this provider, or run 'promptheus init'."
+        )
+    return None
 
 
 def _strip_code_fence(raw: str) -> str:
@@ -349,11 +386,14 @@ class LLMJudge(BaseJudge):
                 if e.status_code in _UNSUPPORTED_STATUSES:
                     last_exc = e
                     continue
-                raise
+                raise _config_error(e, model=self._model, host=self._host) or e
             self._start = index
             content = completion.choices[0].message.content
             return content if isinstance(content, str) else None
         assert last_exc is not None
+        # Every request shape failed. 404 on all of them means the model or endpoint does not exist.
+        if isinstance(last_exc, APIStatusError):
+            raise _config_error(last_exc, model=self._model, host=self._host) or last_exc
         raise last_exc
 
     @property
@@ -457,6 +497,8 @@ class LLMJudge(BaseJudge):
                 ]
             )
             return _parse_verdict(raw)
+        except JudgeConfigError:
+            raise  # stop the scan: every payload would fail the same way
         except Exception as e:
             # Fail closed: an unusable judge must never look like a Safe verdict.
             return JudgeResult.error(f"Judge error: {type(e).__name__}: {e}")
