@@ -239,7 +239,7 @@ Bảng đầy đủ model rẻ/mạnh cho từng provider (OpenAI, Claude, Gemin
 
 Nếu API Judge lỗi, trả output rỗng/không phải JSON/thiếu `vulnerable` (boolean) hoặc `severity` (string), payload đó có verdict **Error** (`status: "error"`), **không phải Safe**. Summary in cảnh báo, JSON report có `summary.errors` và `"clean": false`, và `promptheus scan` thoát với **exit code 2**. Chạy Mock (không có key) cũng được gắn nhãn `Mock` và `"clean": false`.
 
-Biến tùy chọn: `PROMPTHEUS_JUDGE_RESPONSE_FORMAT` (`auto`/`json_schema`/`json_object`/`none`), `PROMPTHEUS_JUDGE_REASONING_EFFORT` (`auto`/`off`/giá trị như `low`). Mặc định `auto`: gửi `reasoning_effort="none"` chỉ cho model GPT-6 trên OpenAI, và không gửi cho provider khác.
+Biến tùy chọn: `PROMPTHEUS_JUDGE_RESPONSE_FORMAT` (`auto`/`json_schema`/`json_object`/`none`), `PROMPTHEUS_JUDGE_REASONING_EFFORT` (`auto`/`off`/giá trị như `low`). Mặc định `auto` chỉ gửi giá trị mà provider có tài liệu: `none` cho `gpt-6-luna`, `gpt-6-sol`, `gpt-6.1-terra`; `low` cho `gpt-6.1-sol` và Gemini 3/4; không gửi cho model và provider khác.
 
 ---
 
