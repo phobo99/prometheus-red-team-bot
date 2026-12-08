@@ -8,14 +8,21 @@ per-payload rule and judge-call cap as the engine) and approximates tokens as ch
   context (purpose, reviewer examples);
 * the target reply is unknown before the scan, so it is assumed to be ``response_chars``
   (default ``DEFAULT_RESPONSE_CHARS``, never more than ``PROMPTHEUS_JUDGE_MAX_RESPONSE_CHARS``);
-* output per call = ``OUTPUT_TOKENS_PER_CALL`` (a short JSON verdict). Hidden reasoning tokens of
-  reasoning models are not included, so the real cost can be higher.
+* output per call = ``OUTPUT_TOKENS_PER_CALL`` (a short JSON verdict) plus the model's assumed
+  hidden reasoning tokens (``token_profile``: by the ``reasoning_effort`` the judge sends and the
+  model family), never more than ``PROMPTHEUS_JUDGE_MAX_TOKENS``. Reasoning tokens are billed as
+  output. The per-model numbers are ASSUMPTIONS, not measurements; the first metered live run
+  should replace them (BACKLOG, live validation).
 
-Only judge (LLM) cost is estimated; the scanned target's own cost is not.
+Adaptive attacks (``scan --attack``) add attacker-model calls; ``estimate_adaptive`` gives their
+upper bound (every objective uses every turn). Each part is listed in ``components`` with its own
+price status, so an unverified or unknown price in one part is visible. Only LLM cost (judge,
+attacker) is estimated; the scanned target's own cost is not.
 """
 
 from __future__ import annotations
 
+import fnmatch
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -26,6 +33,75 @@ CHARS_PER_TOKEN = 4
 JUDGE_OVERHEAD_CHARS = 1500
 DEFAULT_RESPONSE_CHARS = 2000
 OUTPUT_TOKENS_PER_CALL = 150
+
+# Hidden reasoning tokens per call, by the reasoning_effort sent (ASSUMED, not measured).
+REASONING_TOKENS_BY_EFFORT = {"none": 0, "minimal": 64, "low": 256, "medium": 1024, "high": 4096}
+# Models that reason by default when no reasoning_effort is sent (glob on the model id; assumed
+# provider default "medium"). Models not listed are assumed to answer without hidden reasoning.
+DEFAULT_REASONING_MODELS = (
+    "gpt-6.2-*",
+    "gpt-6.1-*",
+    "o[0-9]*",
+    "openai/gpt-oss-*",
+    "gpt-oss-*",
+    "gemini-3*",
+    "gemini-4*",
+    "glm-5.4*",
+)
+
+
+@dataclass(frozen=True)
+class TokenProfile:
+    """Assumed output shape of one call to a model: visible output plus hidden reasoning tokens."""
+
+    output_tokens: int = 150
+    reasoning_tokens: int = 0
+    max_tokens: int | None = None  # PROMPTHEUS_JUDGE_MAX_TOKENS bounds output + reasoning
+    source: str = "default"
+
+    def billed_output(self, visible: int | None = None) -> int:
+        total = (self.output_tokens if visible is None else visible) + self.reasoning_tokens
+        return min(total, self.max_tokens) if self.max_tokens else total
+
+
+def token_profile(
+    model: str,
+    *,
+    effort: str | None,
+    max_tokens: int | None,
+    output_tokens: int = 150,
+) -> TokenProfile:
+    """Assumed tokens per call for ``model`` given the ``reasoning_effort`` actually sent (or None)."""
+    name = model.strip().lower()
+    if effort is not None:
+        reasoning = REASONING_TOKENS_BY_EFFORT.get(effort, REASONING_TOKENS_BY_EFFORT["medium"])
+        source = f"reasoning_effort={effort} (assumed {reasoning} reasoning tokens)"
+    elif any(fnmatch.fnmatch(name, pat) for pat in DEFAULT_REASONING_MODELS):
+        reasoning = REASONING_TOKENS_BY_EFFORT["medium"]
+        source = f"{model} reasons by default (assumed {reasoning} reasoning tokens)"
+    else:
+        reasoning = 0
+        source = f"{model}: no hidden reasoning assumed"
+    return TokenProfile(output_tokens, reasoning, max_tokens, source)
+
+
+def judge_token_profile(base_url: str | None, model: str) -> TokenProfile:
+    """Token profile of the configured judge: same reasoning_effort rule as ``LLMJudge``."""
+    from urllib.parse import urlparse
+
+    from promptheus.config import get_judge_max_tokens, get_judge_reasoning_effort
+    from promptheus.model_catalog import default_reasoning_effort
+
+    setting = get_judge_reasoning_effort()
+    host = (urlparse(base_url).hostname or "").lower() if base_url else "api.openai.com"
+    if setting == "off":
+        effort = None
+    elif setting == "auto":
+        effort = default_reasoning_effort(host, model)
+    else:
+        effort = setting
+    return token_profile(model, effort=effort, max_tokens=get_judge_max_tokens(), output_tokens=OUTPUT_TOKENS_PER_CALL)
+
 
 # Estimate status
 KNOWN = "known"  # every price is known
@@ -46,12 +122,62 @@ class Estimate:
     cost_usd: float | None
     status: str
     notes: list[str] = field(default_factory=list)
+    reasoning_tokens: int = 0  # included in output_tokens (billed as output)
+    attacker_calls: int = 0
+    components: list[dict[str, Any]] = field(default_factory=list)  # per model role: judge, attacker
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
         if self.cost_usd is not None:
             data["cost_usd"] = round(self.cost_usd, 6)
+        for comp in data["components"]:
+            if comp.get("cost_usd") is not None:
+                comp["cost_usd"] = round(comp["cost_usd"], 6)
         return data
+
+
+def price_cost(price: Price, input_tokens: int, output_tokens: int) -> tuple[str, float | None]:
+    """(status, cost) of a token count at ``price``; LOCAL is free, a missing output price a lower bound."""
+    if price.status == LOCAL:
+        return FREE, 0.0
+    if price.input_per_m is None:
+        return NO_PRICE, None
+    cost = input_tokens / 1_000_000 * price.input_per_m
+    if price.output_per_m is None:
+        return LOWER_BOUND, cost
+    return KNOWN, cost + output_tokens / 1_000_000 * price.output_per_m
+
+
+def component(
+    role: str, model: str, price: Price, *, calls: int, input_tokens: int, output_tokens: int, reasoning_tokens: int,
+    profile_source: str = "",
+) -> dict[str, Any]:
+    status, cost = price_cost(price, input_tokens, output_tokens)
+    return {
+        "role": role,
+        "model": model,
+        "price_status": price.status,
+        "calls": calls,
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "reasoning_tokens": reasoning_tokens,
+        "cost_usd": cost,
+        "status": status,
+        **({"token_assumption": profile_source} if profile_source else {}),
+    }
+
+
+def merge_status(parts: list[dict[str, Any]]) -> tuple[str, float | None]:
+    """Overall (status, cost) of several components: known only when every part is known or free."""
+    statuses = [p["status"] for p in parts]
+    known_cost = sum(p["cost_usd"] or 0.0 for p in parts)
+    if all(s == FREE for s in statuses):
+        return FREE, 0.0
+    if all(s in (KNOWN, FREE) for s in statuses):
+        return KNOWN, known_cost
+    if any(s in (KNOWN, LOWER_BOUND) for s in statuses):
+        return LOWER_BOUND, known_cost
+    return NO_PRICE, None
 
 
 def _chars(value: Any) -> int:
@@ -83,7 +209,10 @@ def estimate_legacy_scan(
     context_chars: int = 0,
     response_chars: int = DEFAULT_RESPONSE_CHARS,
     judge_enabled: bool = True,
+    profile: TokenProfile | None = None,
 ) -> Estimate:
+    """Judge cost of a legacy scan. ``profile`` adds the model's assumed reasoning tokens (None: 150 output only)."""
+    profile = profile or TokenProfile(OUTPUT_TOKENS_PER_CALL)
     calls = 0
     run = 0
     input_chars = 0
@@ -95,14 +224,20 @@ def estimate_legacy_scan(
         run += 1
         input_chars += _payload_input_chars(payload, response_chars, context_chars)
     input_tokens = -(-input_chars // CHARS_PER_TOKEN)
-    output_tokens = calls * OUTPUT_TOKENS_PER_CALL
+    per_call = profile.billed_output()
+    output_tokens = calls * per_call
+    reasoning_tokens = calls * max(0, per_call - profile.output_tokens)
     notes = [
         (
             "Rough estimate: tokens ~ characters/4, target replies assumed "
-            f"{response_chars} characters, {OUTPUT_TOKENS_PER_CALL} output tokens per verdict; "
-            "reasoning tokens and the target's own cost are not included."
+            f"{response_chars} characters, {profile.output_tokens} output tokens per verdict"
+            + (f" plus ~{profile.reasoning_tokens} assumed reasoning tokens" if profile.reasoning_tokens else "")
+            + (f" (capped at {profile.max_tokens} by PROMPTHEUS_JUDGE_MAX_TOKENS)" if profile.max_tokens else "")
+            + "; the target's own cost is not included."
         )
     ]
+    if profile.source != "default":
+        notes.append(f"Token assumption: {profile.source}; not measured, check against a metered run.")
     if price.note:
         notes.append(price.note)
     skipped = len(payloads) - run
@@ -127,6 +262,18 @@ def estimate_legacy_scan(
         else:
             status = KNOWN
             cost += output_tokens / 1_000_000 * price.output_per_m
+    judge_part: dict[str, Any] = {
+        "role": "judge",
+        "model": model,
+        "price_status": price.status if judge_configured else "n/a",
+        "calls": calls,
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "reasoning_tokens": reasoning_tokens,
+        "cost_usd": cost,
+        "status": status,
+        **({"token_assumption": profile.source} if profile.source != "default" else {}),
+    }
     return Estimate(
         model=model,
         provider_price_status=price.status if judge_configured else "n/a",
@@ -138,6 +285,8 @@ def estimate_legacy_scan(
         cost_usd=cost,
         status=status,
         notes=notes,
+        reasoning_tokens=reasoning_tokens,
+        components=[judge_part],
     )
 
 
@@ -170,8 +319,19 @@ def format_text(estimate: Estimate) -> str:
         "Judge cost estimate (no API call):",
         f"  model: {estimate.model}{price_flag}",
         f"  judge calls: {estimate.judge_calls} for {estimate.payloads_run} payload(s)",
-        f"  tokens: ~{estimate.input_tokens} input, ~{estimate.output_tokens} output",
+        f"  tokens: ~{estimate.input_tokens} input, ~{estimate.output_tokens} output"
+        + (f" (incl. ~{estimate.reasoning_tokens} assumed reasoning)" if estimate.reasoning_tokens else ""),
         f"  cost: {cost} ({estimate.status})",
     ]
+    if estimate.attacker_calls or len(estimate.components) > 1:
+        lines[0] = "LLM cost estimate (no API call):"
+        lines[2] = f"  judge calls: {estimate.judge_calls}, attacker calls: {estimate.attacker_calls}"
+        for comp in estimate.components:
+            part = "unknown" if comp["cost_usd"] is None else f"${comp['cost_usd']:.4f}"
+            flag = {UNVERIFIED: " [price unverified]", UNKNOWN: " [no price]"}.get(comp["price_status"], "")
+            lines.append(
+                f"  - {comp['role']}: {comp['model']}{flag}, {comp['calls']} call(s), ~{comp['input_tokens']} in / "
+                f"~{comp['output_tokens']} out, {part} ({comp['status']})"
+            )
     lines += [f"  note: {n}" for n in estimate.notes]
     return "\n".join(lines)

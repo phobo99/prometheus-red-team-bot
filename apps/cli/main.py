@@ -582,6 +582,7 @@ def _legacy_cost_preflight(
         DEFAULT_RESPONSE_CHARS,
         budget_decision,
         estimate_legacy_scan,
+        judge_token_profile,
     )
     from promptheus.core.cost import format_text as format_estimate
     from promptheus.pricing import lookup
@@ -599,6 +600,7 @@ def _legacy_cost_preflight(
         context_chars=context_chars,
         response_chars=min(DEFAULT_RESPONSE_CHARS, max_chars) if max_chars else DEFAULT_RESPONSE_CHARS,
         judge_enabled=judge_enabled,
+        profile=judge_token_profile(base_url, model) if judge_enabled else None,
     )
     decision = budget_decision(estimate, budget, strict=strict) if budget is not None else None
     if print_estimate:

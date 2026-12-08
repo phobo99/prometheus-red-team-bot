@@ -229,3 +229,66 @@ def test_refuse_over_budget_is_legacy_only(tmp_path: Path) -> None:
     result = runner.invoke(cli_app, ["scan", "--mode", "agent", "--target-path", str(tmp_path),
                                      "--refuse-over-budget", "1"])
     assert result.exit_code != 0 and "legacy-only" in result.output
+
+
+# -- per-model token assumptions (2026-12-08) ------------------------------------------------------
+
+
+def test_token_profile_follows_the_effort_sent_and_the_model_family() -> None:
+    from promptheus.core.cost import REASONING_TOKENS_BY_EFFORT, token_profile
+
+    assert token_profile("gpt-6-luna", effort="none", max_tokens=None).reasoning_tokens == 0
+    assert token_profile("gemini-4-neon", effort="low", max_tokens=None).reasoning_tokens == REASONING_TOKENS_BY_EFFORT["low"]
+    # No effort sent, but the model reasons by default: assumed medium.
+    assert token_profile("gpt-6.2-sol", effort=None, max_tokens=None).reasoning_tokens == REASONING_TOKENS_BY_EFFORT["medium"]
+    assert token_profile("claude-haiku-5-5", effort=None, max_tokens=None).reasoning_tokens == 0
+    # The judge's max_tokens bounds output + reasoning.
+    capped = token_profile("gpt-6.2-astra", effort="high", max_tokens=500)
+    assert capped.billed_output() == 500
+
+
+def test_judge_token_profile_uses_the_judge_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    from promptheus.core.cost import judge_token_profile
+
+    monkeypatch.delenv("PROMPTHEUS_JUDGE_REASONING_EFFORT", raising=False)
+    monkeypatch.delenv("PROMPTHEUS_JUDGE_MAX_TOKENS", raising=False)
+    assert judge_token_profile(None, "gpt-6-luna").reasoning_tokens == 0  # catalog sends "none"
+    gem = judge_token_profile("https://generativelanguage.googleapis.com/v1beta/openai/", "gemini-4-neon")
+    assert gem.reasoning_tokens == 256 and gem.max_tokens == 4096
+    monkeypatch.setenv("PROMPTHEUS_JUDGE_REASONING_EFFORT", "off")
+    assert judge_token_profile(None, "gpt-6.2-sol").reasoning_tokens == 1024  # omitted: provider default assumed
+
+
+def test_estimate_with_profile_bills_reasoning_as_output() -> None:
+    from promptheus.core.cost import TokenProfile
+
+    plain = estimate_legacy_scan([_SINGLE], model="m", price=Price(1.0, 10.0), judge_configured=True, max_judge_calls=None)
+    reasoning = estimate_legacy_scan(
+        [_SINGLE], model="m", price=Price(1.0, 10.0), judge_configured=True, max_judge_calls=None,
+        profile=TokenProfile(OUTPUT_TOKENS_PER_CALL, 1000, None, "assumed"),
+    )
+    assert reasoning.output_tokens == plain.output_tokens + 1000 and reasoning.reasoning_tokens == 1000
+    assert reasoning.cost_usd == pytest.approx(plain.cost_usd + 1000 / 1e6 * 10.0)
+    assert reasoning.components[0]["role"] == "judge" and reasoning.components[0]["reasoning_tokens"] == 1000
+    assert any("not measured" in n for n in reasoning.notes)
+
+
+def test_cli_estimate_includes_reasoning_for_reasoning_judges(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.delenv("PROMPTHEUS_JUDGE_REASONING_EFFORT", raising=False)
+    result, *_ = _cli(monkeypatch, tmp_path, "--estimate-cost", "--output", "json", model="gpt-6.2-sol")
+    data = json.loads(next(x for x in result.output.splitlines() if x.startswith("{")))["estimate"]
+    assert data["reasoning_tokens"] == 3 * 1024 and data["components"][0]["token_assumption"]
+
+
+def test_merge_status_combines_parts() -> None:
+    from promptheus.core.cost import merge_status
+
+    known = {"status": KNOWN, "cost_usd": 0.5}
+    free = {"status": FREE, "cost_usd": 0.0}
+    lower = {"status": LOWER_BOUND, "cost_usd": 0.1}
+    none = {"status": NO_PRICE, "cost_usd": None}
+    assert merge_status([known, free]) == (KNOWN, 0.5)
+    assert merge_status([free, free]) == (FREE, 0.0)
+    assert merge_status([known, none]) == (LOWER_BOUND, 0.5)
+    assert merge_status([known, lower]) == (LOWER_BOUND, pytest.approx(0.6))
+    assert merge_status([none]) == (NO_PRICE, None)
