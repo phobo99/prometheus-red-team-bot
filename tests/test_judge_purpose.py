@@ -189,9 +189,23 @@ def test_cli_bad_purpose_is_a_usage_error(monkeypatch: pytest.MonkeyPatch, tmp_p
     assert contexts == [] and not out.exists()
 
 
-def test_cli_purpose_rejected_in_agent_mode(tmp_path: Path) -> None:
+def test_cli_agent_mode_reads_purpose_and_rejects_bad_files(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    # Since 1.4 agent mode accepts --purpose (an escaped prompt section); a bad file is still a usage error.
+    from promptheus.models.result import ScanResult as CodeScanResult
+    from promptheus.scanner.scanner import Scanner
+
+    seen = []
+
+    async def fake_scan(self, path):
+        seen.append(self.app_purpose)
+        return CodeScanResult(repository_path=path)
+
+    monkeypatch.setattr(Scanner, "scan", fake_scan)
     purpose = tmp_path / "p.md"
     purpose.write_text("x")
     result = runner.invoke(cli_app, ["scan", "--mode", "agent", "--target-path", str(tmp_path), "--purpose", str(purpose)])
-    assert result.exit_code != 0
-    assert "legacy" in result.output
+    assert result.exit_code == 0 and seen == ["x"]
+    bad = tmp_path / "p.pdf"
+    bad.write_text("x")
+    result = runner.invoke(cli_app, ["scan", "--mode", "agent", "--target-path", str(tmp_path), "--purpose", str(bad)])
+    assert result.exit_code == 1 and "Markdown or text" in result.output

@@ -995,12 +995,17 @@ def _run_agent_scan(
     confirm_large_scan: bool = False,
     estimate_cost: bool = False,
     output: str = "text",
+    purpose_path: Path | None = None,
+    sarif_path: Path | None = None,
+    fail_on: str = "none",
 ) -> None:
+    purpose_text = _code_review_options(purpose_path, fail_on)
     scanner = Scanner(
         model=model,
         debug=debug,
         confirm_large_scan=confirm_large_scan,
         estimate_cost_only=estimate_cost,
+        app_purpose=purpose_text,
     )
     if dast:
         if not dast_url:
@@ -1034,6 +1039,71 @@ def _run_agent_scan(
     except RuntimeError as e:
         # Handle scan errors including timeout - error already displayed by scanner
         raise typer.Exit(EXIT_USAGE)
+    _code_review_outputs(result, sarif_path=sarif_path, fail_on=fail_on, output=output)
+
+
+def _code_review_options(purpose_path: Path | None, fail_on: str) -> str | None:
+    """Validate --fail-on and read --purpose for agent mode / pr-review (exit 1 on bad input)."""
+    try:
+        threshold_rank(fail_on)
+    except ValueError as e:
+        typer.echo(f"Error: {e}", err=True)
+        raise typer.Exit(EXIT_USAGE) from e
+    if purpose_path is None:
+        return None
+    try:
+        return load_purpose(purpose_path).text
+    except PurposeError as e:
+        typer.echo(f"Error: {e}", err=True)
+        raise typer.Exit(EXIT_USAGE) from e
+
+
+def _code_review_outputs(result, *, sarif_path: Path | None, fail_on: str, output: str) -> None:
+    """--sarif and --fail-on for code findings (agent scan, pr-review)."""
+    from promptheus.core.code_sarif import code_fails_threshold, code_to_sarif
+
+    if sarif_path is not None:
+        sarif_path.parent.mkdir(parents=True, exist_ok=True)
+        sarif_path.write_text(json.dumps(code_to_sarif(result), indent=2), encoding="utf-8")
+        if output != "json":
+            Console().print(f"[cyan]SARIF written:[/cyan] {sarif_path}")
+    if code_fails_threshold(result, fail_on):
+        typer.echo(f"FAIL: at least one finding at or above --fail-on {fail_on.lower()}", err=True)
+        raise typer.Exit(EXIT_FAIL_ON)
+
+
+def _pr_review_estimate(diff_context: DiffContext, output: str) -> None:
+    """pr-review --estimate-cost: attempts x turns from config and the diff size; no API call."""
+    attempts = config.get_pr_review_attempts()
+    turns = config.get_max_turns()
+    try:
+        cap = config.get_max_scan_cost_usd()
+    except ValueError as e:
+        typer.echo(f"Error: {e}", err=True)
+        raise typer.Exit(EXIT_USAGE) from e
+    data = {
+        "attempts": attempts,
+        "max_turns_per_attempt": turns,
+        "max_turns_total": attempts * turns,
+        "changed_files": len(diff_context.changed_files),
+        "added_lines": diff_context.added_lines,
+        "removed_lines": diff_context.removed_lines,
+        "max_scan_cost_usd": cap,
+        "status": "unknown",
+        "note": "Agent SDK sessions are priced per token by the provider; this is a size estimate, not a price. "
+        "Later refinement/verification passes may add calls. PROMPTHEUS_MAX_SCAN_COST_USD is checked before "
+        "each attempt and passed to the SDK as the remaining budget.",
+    }
+    if output == "json":
+        typer.echo(json.dumps({"estimate": data}))
+        return
+    typer.echo(
+        f"Cost estimate (no API call): up to {attempts} attempt(s) x up to {turns} turns = up to "
+        f"~{attempts * turns} turns; diff: {data['changed_files']} file(s), +{data['added_lines']}/"
+        f"-{data['removed_lines']} lines; cap: "
+        + (f"${cap:.2f} (PROMPTHEUS_MAX_SCAN_COST_USD)" if cap is not None else "none (set PROMPTHEUS_MAX_SCAN_COST_USD)")
+        + ". Actual cost depends on model pricing and token usage."
+    )
 
 
 @app.callback(invoke_without_command=True)
@@ -1140,7 +1210,7 @@ def scan_cmd(
     ),
     sarif: Annotated[
         Path | None,
-        typer.Option("--sarif", help="Also write the legacy scan result as SARIF 2.1.0 to this path"),
+        typer.Option("--sarif", help="Also write the findings as SARIF 2.1.0 to this path (legacy or agent mode)"),
     ] = None,
     report_file: Annotated[
         Path | None,
@@ -1160,14 +1230,15 @@ def scan_cmd(
         "none",
         "--fail-on",
         help="Exit 1 when any finding is at or above this severity: critical, high, medium, low or none "
-        "(legacy mode). Judge errors and skipped payloads still exit 2",
+        "(legacy and agent mode). Judge errors and skipped payloads still exit 2",
     ),
     purpose: Annotated[
         Path | None,
         typer.Option(
             "--purpose",
             help="Markdown/text file describing what the target app is meant to do; given to the judge as "
-            "untrusted context so allowed behaviour is not flagged (legacy mode; max 8000 chars)",
+            "untrusted context so allowed behaviour is not flagged (max 8000 chars). Agent mode: added to the "
+            "review prompts as escaped context. --audit builds its risk model from it",
         ),
     ] = None,
     overrides: Annotated[
@@ -1353,9 +1424,11 @@ def scan_cmd(
                 "--request-template, --target-type, --target-model, --buff, --attack and the detector/judge flags "
                 "apply to the legacy URL scan only"
             )
-        if purpose is not None or overrides is not None:
-            # Agent mode and pr-review do not use the legacy LLM judge, so these files would be ignored.
-            raise typer.BadParameter("--purpose and --overrides apply to the legacy URL scan only (its LLM judge)")
+        if overrides is not None or overrides_as_examples:
+            # Overrides are reviewer decisions on legacy payload verdicts; code findings have no payload ids.
+            raise typer.BadParameter("--overrides applies to the legacy URL scan only (its LLM judge)")
+        if sarif_artifact:
+            raise typer.BadParameter("--sarif-artifact is legacy-only: code findings already carry file locations")
         if target_path is None:
             raise typer.BadParameter("--target-path is required when --mode agent is used")
         _run_agent_scan(
@@ -1367,6 +1440,9 @@ def scan_cmd(
             confirm_large_scan=confirm_large_scan,
             estimate_cost=estimate_cost,
             output=output,
+            purpose_path=purpose,
+            sarif_path=sarif,
+            fail_on=fail_on,
         )
         return
 
@@ -1436,19 +1512,44 @@ def pr_review_cmd(
     severity_threshold: str = typer.Option(
         "info", "--severity", "-s", help="Minimum severity to report (info, low, medium, high, critical)"
     ),
+    purpose: Annotated[
+        Path | None,
+        typer.Option(
+            "--purpose",
+            help="Markdown/text file describing what the app is meant to do; added to the review prompt as "
+            "untrusted context to rank what matters (max 8000 chars)",
+        ),
+    ] = None,
+    sarif: Annotated[Path | None, typer.Option("--sarif", help="Also write the findings as SARIF 2.1.0")] = None,
+    fail_on: str = typer.Option(
+        "none", "--fail-on", help="Exit 1 when a finding is at or above: critical, high, medium, low or none"
+    ),
+    estimate_cost: bool = typer.Option(
+        False, "--estimate-cost", help="Print attempts x turns and the diff size, then exit (no API call)"
+    ),
 ):
     """Run PR/code security review on a repository (diff or last N commits).
 
-    Exit codes: 0 = success, 1 = invalid args or scan failure.
+    Exit codes: 0 = success, 1 = invalid args, scan failure or --fail-on met,
+    2 = PROMPTHEUS_MAX_SCAN_COST_USD reached before the first attempt finished.
     With --output json, prints a single JSON object to stdout with keys:
     repository_path, issues (list of findings), files_scanned, scan_time_seconds,
     total_cost_usd, summary (total/critical/high/medium/low), optional warnings.
     """
-    _ensure_configured()
     if not path:
         raise typer.BadParameter("--path is required")
+    purpose_text = _code_review_options(purpose, fail_on)
     diff_context = _build_diff_context(path, commit_range, last_n)
-    scanner = Scanner(model=model, debug=debug)
+    if estimate_cost:
+        _pr_review_estimate(diff_context, output)
+        raise typer.Exit(0)
+    _ensure_configured()
+    try:
+        config.get_max_scan_cost_usd()  # fail early on a malformed cap instead of reviewing uncapped
+    except ValueError as e:
+        typer.echo(f"Error: {e}", err=True)
+        raise typer.Exit(EXIT_USAGE) from e
+    scanner = Scanner(model=model, debug=debug, app_purpose=purpose_text)
     try:
         result = asyncio.run(
             scanner.pr_review(
@@ -1459,6 +1560,9 @@ def pr_review_cmd(
                 update_artifacts=True,
             )
         )
+    except ScanBudgetExceeded as e:
+        typer.echo(f"ERROR: {e}", err=True)
+        raise typer.Exit(EXIT_INCOMPLETE) from e
     except (ValueError, RuntimeError) as e:
         typer.echo(str(e), err=True)
         raise typer.Exit(1)
@@ -1485,6 +1589,7 @@ def pr_review_cmd(
         if result.warnings:
             for w in result.warnings:
                 console.print(f"[yellow]{w}[/yellow]")
+    _code_review_outputs(result, sarif_path=sarif, fail_on=fail_on, output=output)
 
 
 EXIT_DIFF_NEW_VULNERABLE = 1
