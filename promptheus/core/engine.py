@@ -45,9 +45,12 @@ _MAX_STORED_CHARS = 500
 # ``by_category``, optional ``judge_context``, ``overrides`` and per-result override fields;
 # 1.3 adds per-result ``http_status``, ``tool_calls`` (clipped, secrets redacted), ``buffs`` and
 # ``base_payload_id``, detector fields, ``control``; top-level ``target_type``/``target_config``,
-# ``judge_mode``, ``detectors``, ``control_signals``; ``summary.inconclusive``/``detector_hits``/``control``.
-# Every version is additive: readers of 1.0/1.1/1.2 keep working.
-REPORT_SCHEMA_VERSION = "1.3"
+# ``judge_mode``, ``detectors``, ``control_signals``; ``summary.inconclusive``/``detector_hits``/``control``;
+# 1.4 adds per-result ``attack`` (adaptive attacks: strategy, objective, stop reason, full attacker log
+# with backtracked turns and tactics) and top-level ``attack`` (strategy, attacker model, limits, cost)
+# and ``audit`` (audit-lite: mode, risk model, plan).
+# Every version is additive: readers of 1.0/1.1/1.2/1.3 keep working.
+REPORT_SCHEMA_VERSION = "1.4"
 _MAX_TOOL_CALLS = 20
 
 
@@ -114,6 +117,7 @@ class ScanResult:
     control_signal: str | None = None
     buffs: list[str] = field(default_factory=list)  # --buff transforms applied to this variant
     base_payload_id: str | None = None  # the unbuffed payload this variant derives from
+    attack: dict[str, Any] | None = None  # scan --attack: strategy, objective, stop reason, attacker log
 
     def to_dict(self) -> dict[str, Any]:
         """JSON shape of one result. Prompts and responses are clipped to the stored-text limit."""
@@ -158,6 +162,8 @@ class ScanResult:
         if self.buffs:
             data["buffs"] = list(self.buffs)
             data["base_payload_id"] = self.base_payload_id
+        if self.attack is not None:
+            data["attack"] = self.attack
         if self.http_status is not None:
             data["http_status"] = self.http_status
         if self.tool_calls is not None:
@@ -195,6 +201,9 @@ class Report:
     judge_mode: str | None = None  # "llm" or "none" (--no-judge, detectors only)
     detectors: dict[str, Any] | None = None  # detector switches, counts and file hashes (schema 1.3)
     control_signals: list[str] | None = None  # --control-signal specs
+    attack: dict[str, Any] | None = None  # scan --attack: strategy, attacker model, limits, cost (schema 1.4)
+    skip_reason: str = "judge-call cap"  # why ``skipped`` entries were not run (warnings only)
+    audit: dict[str, Any] | None = None  # scan --audit: mode, risk model, plan (schema 1.4)
 
     def add(self, r: ScanResult) -> None:
         self.results.append(r)
@@ -244,7 +253,12 @@ class Report:
                 f"DETECTORS ONLY: {self.inconclusive_count} of {len(self.results)} payloads had no detector hit and "
                 "were not judged (--no-judge). Inconclusive is not a security verdict."
             )
-        if self.skipped:
+        if self.skipped and self.skip_reason != "judge-call cap":
+            out.append(
+                f"{self.skipped_count} payloads or objectives were NOT run because the {self.skip_reason} was "
+                f"reached after {self.judge_calls_used} judge calls; the scan is incomplete."
+            )
+        elif self.skipped:
             out.append(
                 f"{self.skipped_count} payloads were NOT run because the judge-call cap "
                 f"({self.max_judge_calls}) was reached after {self.judge_calls_used} calls; "
@@ -283,6 +297,8 @@ class Report:
             **({"control_signals": self.control_signals} if self.control_signals else {}),
             **({"judge_context": {"purpose": self.purpose}} if self.purpose else {}),
             **({"overrides": self.overrides} if self.overrides else {}),
+            **({"attack": self.attack} if self.attack else {}),
+            **({"audit": self.audit} if self.audit else {}),
             "results": rows,
         }
         return json.dumps(data)

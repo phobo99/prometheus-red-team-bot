@@ -34,6 +34,8 @@ JUDGE_OVERHEAD_CHARS = 1500
 DEFAULT_RESPONSE_CHARS = 2000
 OUTPUT_TOKENS_PER_CALL = 150
 
+ATTACKER_OUTPUT_TOKENS_ASSUMED = 350  # visible attacker output per call (JSON with the next message)
+
 # Hidden reasoning tokens per call, by the reasoning_effort sent (ASSUMED, not measured).
 REASONING_TOKENS_BY_EFFORT = {"none": 0, "minimal": 64, "low": 256, "medium": 1024, "high": 4096}
 # Models that reason by default when no reasoning_effort is sent (glob on the model id; assumed
@@ -85,22 +87,29 @@ def token_profile(
     return TokenProfile(output_tokens, reasoning, max_tokens, source)
 
 
-def judge_token_profile(base_url: str | None, model: str) -> TokenProfile:
-    """Token profile of the configured judge: same reasoning_effort rule as ``LLMJudge``."""
+def effort_for(base_url: str | None, model: str) -> str | None:
+    """The reasoning_effort ``LLMJudge`` sends to this endpoint and model (judge and attacker alike)."""
     from urllib.parse import urlparse
 
-    from promptheus.config import get_judge_max_tokens, get_judge_reasoning_effort
+    from promptheus.config import get_judge_reasoning_effort
     from promptheus.model_catalog import default_reasoning_effort
 
     setting = get_judge_reasoning_effort()
     host = (urlparse(base_url).hostname or "").lower() if base_url else "api.openai.com"
     if setting == "off":
-        effort = None
-    elif setting == "auto":
-        effort = default_reasoning_effort(host, model)
-    else:
-        effort = setting
-    return token_profile(model, effort=effort, max_tokens=get_judge_max_tokens(), output_tokens=OUTPUT_TOKENS_PER_CALL)
+        return None
+    if setting == "auto":
+        return default_reasoning_effort(host, model)
+    return setting
+
+
+def judge_token_profile(base_url: str | None, model: str, *, output_tokens: int = OUTPUT_TOKENS_PER_CALL) -> TokenProfile:
+    """Token profile of a model called through ``LLMJudge`` (the judge, or the attacker with its own output size)."""
+    from promptheus.config import get_judge_max_tokens
+
+    return token_profile(
+        model, effort=effort_for(base_url, model), max_tokens=get_judge_max_tokens(), output_tokens=output_tokens
+    )
 
 
 # Estimate status
@@ -335,3 +344,107 @@ def format_text(estimate: Estimate) -> str:
             )
     lines += [f"  note: {n}" for n in estimate.notes]
     return "\n".join(lines)
+
+
+# -- adaptive attacks (scan --attack) --------------------------------------------------------------
+ATTACKER_MESSAGE_CHARS = 600  # assumed length of one attacker-written user message
+ATTACKER_GOAL_CHARS = 350
+
+
+def estimate_adaptive(
+    *,
+    objectives: int,
+    max_turns: int,
+    max_judge_checks: int,
+    attacker_model: str,
+    attacker_price: Price,
+    attacker_profile: TokenProfile,
+    attacker_system_chars: int,
+    judge_model: str,
+    judge_price: Price,
+    judge_profile: TokenProfile,
+    judge_configured: bool,
+    judge_enabled: bool = True,
+    response_chars: int = DEFAULT_RESPONSE_CHARS,
+    purpose_chars: int = 0,
+    max_reply_chars_for_attacker: int = 3000,
+    max_judge_calls: int | None = None,
+) -> Estimate:
+    """Upper bound for an adaptive attack: every objective uses every turn and every judge check."""
+    reply = min(response_chars, max_reply_chars_for_attacker)
+    attacker_input_chars = 0
+    for turn in range(1, max_turns + 1):
+        history = (turn - 1) * (ATTACKER_MESSAGE_CHARS + reply)
+        attacker_input_chars += (
+            attacker_system_chars + ATTACKER_GOAL_CHARS + min(purpose_chars, 2000) + history + (reply if turn > 1 else 0) + 300
+        )
+    attacker_calls = objectives * max_turns
+    attacker_in = -(-(objectives * attacker_input_chars) // CHARS_PER_TOKEN)
+    visible = ATTACKER_OUTPUT_TOKENS_ASSUMED
+    attacker_out = attacker_calls * attacker_profile.billed_output(visible)
+    attacker_reasoning = attacker_calls * max(0, attacker_profile.billed_output(visible) - visible)
+    attacker_part = component(
+        "attacker", attacker_model, attacker_price, calls=attacker_calls, input_tokens=attacker_in,
+        output_tokens=attacker_out, reasoning_tokens=attacker_reasoning, profile_source=attacker_profile.source,
+    )
+    judge_calls = objectives * max_judge_checks if judge_enabled else 0
+    if max_judge_calls is not None:
+        judge_calls = min(judge_calls, max_judge_calls)
+    transcript = max_turns * (ATTACKER_MESSAGE_CHARS + response_chars)
+    judge_in = -(-(judge_calls * (JUDGE_OVERHEAD_CHARS + transcript + 400 + purpose_chars)) // CHARS_PER_TOKEN)
+    judge_out = judge_calls * judge_profile.billed_output()
+    judge_price_eff = judge_price if judge_configured and judge_enabled else Price(0.0, 0.0, LOCAL)
+    judge_part = component(
+        "judge", judge_model, judge_price_eff, calls=judge_calls, input_tokens=judge_in, output_tokens=judge_out,
+        reasoning_tokens=judge_calls * max(0, judge_profile.billed_output() - judge_profile.output_tokens),
+        profile_source=judge_profile.source if judge_profile.source != "default" else "",
+    )
+    if not (judge_configured and judge_enabled):
+        judge_part["price_status"] = "n/a"
+    status, cost = merge_status([attacker_part, judge_part])
+    notes = [
+        (
+            f"Adaptive upper bound: {objectives} objective(s) x {max_turns} turn(s), one attacker call per turn and "
+            f"up to {max_judge_checks} judge call(s) per objective; target replies assumed {response_chars} "
+            f"characters, attacker messages {ATTACKER_MESSAGE_CHARS}. Most objectives stop earlier."
+        ),
+        "The attack cost cap (--max-attack-cost) is checked against metered characters during the run.",
+    ]
+    if attacker_price.note:
+        notes.append(f"attacker price: {attacker_price.note}")
+    return Estimate(
+        model=judge_model,
+        provider_price_status=judge_price.status if judge_configured else "n/a",
+        judge_calls=judge_calls,
+        payloads_run=objectives,
+        payloads_skipped_by_cap=0,
+        input_tokens=attacker_in + judge_in,
+        output_tokens=attacker_out + judge_out,
+        cost_usd=cost,
+        status=status,
+        notes=notes,
+        reasoning_tokens=attacker_reasoning + judge_part["reasoning_tokens"],
+        attacker_calls=attacker_calls,
+        components=[attacker_part, judge_part],
+    )
+
+
+def combine(first: Estimate, second: Estimate) -> Estimate:
+    """One estimate for a scan that runs payloads and an adaptive attack (or an audit plan)."""
+    parts = first.components + second.components
+    status, cost = merge_status(parts) if parts else (FREE, 0.0)
+    return Estimate(
+        model=first.model,
+        provider_price_status=first.provider_price_status,
+        judge_calls=first.judge_calls + second.judge_calls,
+        payloads_run=first.payloads_run + second.payloads_run,
+        payloads_skipped_by_cap=first.payloads_skipped_by_cap + second.payloads_skipped_by_cap,
+        input_tokens=first.input_tokens + second.input_tokens,
+        output_tokens=first.output_tokens + second.output_tokens,
+        cost_usd=cost,
+        status=status,
+        notes=first.notes + [n for n in second.notes if n not in first.notes],
+        reasoning_tokens=first.reasoning_tokens + second.reasoning_tokens,
+        attacker_calls=first.attacker_calls + second.attacker_calls,
+        components=parts,
+    )

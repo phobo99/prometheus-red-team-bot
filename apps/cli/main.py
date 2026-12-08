@@ -24,6 +24,10 @@ from promptheus.config import (
     validate_judge_settings,
 )
 from promptheus.config_store import config_exists
+from promptheus.core.adaptive.attacker import AttackerConfigError, make_attacker_model
+from promptheus.core.adaptive.objectives import ObjectiveError
+from promptheus.core.adaptive.plan import AttackPlan, build_attack_plan
+from promptheus.core.adaptive.runner import AdaptiveRunner
 from promptheus.core.attacks import load_payloads
 from promptheus.core.attacks.loader import CATEGORIES, filter_payloads
 from promptheus.core.buffs import expand_payloads, parse_buffs
@@ -206,8 +210,10 @@ class _Target:
         target_type: str,
         redactor: Redactor,
         config: dict | None = None,
+        sees_history: bool = False,
     ):
         self._make = make
+        self.sees_history = sees_history  # the scanner sends the whole conversation on every turn
         self._adapter: TargetAdapter | None = None
         self.label = redactor.text(label)
         self.target_type = target_type
@@ -265,7 +271,11 @@ def _build_target(
             raise typer.Exit(EXIT_USAGE) from e
         config = template.describe(redactor)
         config["url"] = redactor.text(adapter.url)
-        return _Target(lambda: adapter, label=adapter.url, target_type=kind, redactor=redactor, config=config)
+        sees_history = "{{messages}}" in request_template.read_text(encoding="utf-8", errors="replace")
+        return _Target(
+            lambda: adapter, label=adapter.url, target_type=kind, redactor=redactor, config=config,
+            sees_history=sees_history,
+        )
     if target_url is None:
         typer.echo("Error: --target-url is required when --mode legacy is used", err=True)
         raise typer.Exit(EXIT_USAGE)
@@ -275,6 +285,7 @@ def _build_target(
         label=target_url,
         target_type=kind,
         redactor=Redactor(),
+        sees_history=messages_field is not None,
     )
 
 
@@ -318,7 +329,10 @@ def _openai_chat_target(
         config["tools"] = tool_names(tools)
     adapter = OpenAIChatTarget(base_url, model, api_key=api_key, system_prompt=system_text, tools=tools)
     config["url"] = redactor.text(adapter.url)
-    return _Target(lambda: adapter, label=adapter.url, target_type="openai-chat", redactor=redactor, config=config)
+    return _Target(
+        lambda: adapter, label=adapter.url, target_type="openai-chat", redactor=redactor, config=config,
+        sees_history=True,
+    )
 
 
 def _run_scan(
@@ -360,7 +374,23 @@ def _run_scan(
     judge_on_detector_hit: bool = False,
     no_judge: bool = False,
     control_signal: list[str] | None = None,
+    attack: str | None = None,
+    objectives_path: Path | None = None,
+    max_objectives: int | None = None,
+    max_turns: int | None = None,
+    max_backtracks: int | None = None,
+    max_attack_cost: float | None = None,
+    attacker_model: str | None = None,
 ) -> None:
+    attack_plan = _attack_plan(
+        attack,
+        objectives_path=objectives_path,
+        max_objectives=max_objectives,
+        max_turns=max_turns,
+        max_backtracks=max_backtracks,
+        max_attack_cost=max_attack_cost,
+        attacker_model=attacker_model,
+    )
     try:
         signals = parse_signals(control_signal)
     except ValueError as e:
@@ -431,6 +461,8 @@ def _run_scan(
     examples = examples_for(target_url, overrides, max_override_examples) if overrides_as_examples else ()
     if replay_from is not None:
         payloads = _replay_payloads(replay_from, replay_min_severity, payloads_file, max_payloads, categories)
+    elif attack_plan is not None and payloads_file is None and not categories and max_payloads is None:
+        payloads = []  # --attack alone runs only the adaptive objectives
     else:
         payloads = _load_payloads(payloads_file, max_payloads, categories)
     payloads = [insert_canary(p) for p in payloads]
@@ -439,6 +471,8 @@ def _run_scan(
         # With --replay-from only the replayed unbuffed payloads get variants; recorded variants replay as they are.
         payloads = expand_payloads(payloads, buff_names, layer=buff_layer)
     context = JudgeContext(purpose=purpose.text if purpose else None, examples=examples)
+    if attack_plan is not None:
+        _attack_cost_cap_check(attack_plan, strict=strict_estimate, judge_enabled=not no_judge)
     if estimate_cost or refuse_over_budget is not None:
         # Pre-flight: no network call happens before this point, so a refusal costs nothing.
         _legacy_cost_preflight(
@@ -450,6 +484,7 @@ def _run_scan(
             budget=refuse_over_budget,
             strict=strict_estimate,
             judge_enabled=not no_judge,
+            attack_plan=attack_plan,
         )
         if estimate_cost:
             raise typer.Exit(0)
@@ -465,11 +500,16 @@ def _run_scan(
     try:
         report = engine.run_scan(
             payloads=payloads,
-            verbose_console=(output != "json"),
+            verbose_console=(output != "json" and attack_plan is None),
             max_judge_calls=judge_call_cap,
             target=target_url,
         )
-    except JudgeConfigError as e:
+        if attack_plan is not None:
+            _run_attack(
+                attack_plan, engine, report, purpose=purpose.text if purpose else None,
+                max_judge_calls=judge_call_cap, verbose=(output != "json"), target=target,
+            )
+    except (JudgeConfigError, AttackerConfigError) as e:
         # Wrong model, base URL or key: every payload would fail the same way. No report is written.
         typer.echo(f"Error: {e}", err=True)
         typer.echo("Scan stopped before completion; no report was written.", err=True)
@@ -515,6 +555,111 @@ def _run_scan(
     if fails_threshold(report, fail_on):
         typer.echo(f"FAIL: at least one finding at or above --fail-on {fail_on.lower()}", err=True)
         raise typer.Exit(EXIT_FAIL_ON)
+
+
+def _attack_plan(
+    attack: str | None,
+    *,
+    objectives_path: Path | None,
+    max_objectives: int | None,
+    max_turns: int | None,
+    max_backtracks: int | None,
+    max_attack_cost: float | None,
+    attacker_model: str | None,
+    objectives: list | None = None,
+) -> AttackPlan | None:
+    """Validate the --attack options (exit 1 on bad input); None when --attack is not used."""
+    if attack is None:
+        used = {
+            "--objectives": objectives_path,
+            "--max-objectives": max_objectives,
+            "--max-turns": max_turns,
+            "--max-backtracks": max_backtracks,
+            "--max-attack-cost": max_attack_cost,
+            "--attacker-model": attacker_model,
+        }
+        given = [k for k, v in used.items() if v is not None]
+        if given:
+            typer.echo(f"Error: {', '.join(given)} need(s) --attack crescendo|goat", err=True)
+            raise typer.Exit(EXIT_USAGE)
+        return None
+    try:
+        plan = build_attack_plan(
+            attack,
+            objectives_path=objectives_path,
+            objectives=objectives,
+            max_objectives=max_objectives,
+            max_turns=max_turns,
+            max_backtracks=max_backtracks,
+            max_attack_cost=max_attack_cost,
+            attacker_model=attacker_model,
+        )
+    except (ValueError, ObjectiveError) as e:
+        typer.echo(f"Error: {e}", err=True)
+        raise typer.Exit(EXIT_USAGE) from e
+    if max_backtracks is not None and not plan.strategy.backtracking:
+        typer.echo(f"Error: --max-backtracks applies to --attack crescendo only, not {plan.strategy.name}", err=True)
+        raise typer.Exit(EXIT_USAGE)
+    return plan
+
+
+def _attack_cost_cap_check(plan: AttackPlan, *, strict: bool, judge_enabled: bool) -> None:
+    """Warn (or refuse with --strict-estimate) when the attack cost cap cannot be enforced (unknown price)."""
+    meter = plan.meter(judge_enabled=judge_enabled)
+    if meter.enforceable():
+        return
+    unpriced = ", ".join(f"{role} {r.model}" for role, r in meter.roles.items() if r.price.input_per_m is None or r.price.output_per_m is None)
+    message = (
+        f"the attack cost cap (${plan.limits.max_cost_usd:.2f}) cannot be fully enforced: no complete price for "
+        f"{unpriced}; only the turn, objective and judge-call caps apply"
+    )
+    if strict:
+        typer.echo(f"REFUSED (--strict-estimate): {message}; nothing was sent", err=True)
+        raise typer.Exit(EXIT_INCOMPLETE)
+    typer.echo(f"WARNING: {message}. Set a spend limit on the provider dashboard.", err=True)
+
+
+def _warn_backtracking(plan: AttackPlan, target: "_Target") -> None:
+    if plan.strategy.backtracking and not target.sees_history:
+        typer.echo(
+            "WARNING: Crescendo backtracking hides refused turns only from targets that receive the history from the "
+            "scanner (openai-chat, --messages-field, a template with {{messages}}); this target may remember them.",
+            err=True,
+        )
+
+
+def _run_attack(
+    plan: AttackPlan,
+    engine: RedTeamEngine,
+    report,
+    *,
+    purpose: str | None,
+    max_judge_calls: int | None,
+    verbose: bool,
+    target: "_Target",
+) -> None:
+    attacker = make_attacker_model(plan.attacker_model)
+    if attacker is None:
+        raise AttackerConfigError(
+            "scan --attack needs an attacker model: set PROMPTHEUS_ATTACKER_API_KEY (or PROMPTHEUS_ATTACKER_BASE_URL "
+            "for a local endpoint); it defaults to the judge's key, base URL and model"
+        )
+    _warn_backtracking(plan, target)
+    console = Console()
+    if verbose:
+        console.print(f"[cyan]Adaptive attack ({plan.strategy.title}):[/cyan] {len(plan.selected())} objective(s), "
+                      f"up to {plan.limits.max_turns} turns each")
+    runner = AdaptiveRunner(
+        engine, attacker, plan.strategy, plan.limits, meter=plan.meter(judge_enabled=engine.judge), purpose=purpose,
+        echo=console.print,
+    )
+    block = runner.run(plan.selected(), report, max_judge_calls=max_judge_calls, verbose=verbose)
+    report.attack = {**plan.describe(), **block}
+    if verbose:
+        engine._print_summary(console, report)
+        cost = block["cost"]
+        shown = "unknown" if cost["cost_usd"] is None else f"${cost['cost_usd']:.4f}"
+        console.print(f"[cyan]Attack LLM cost (metered estimate):[/cyan] {shown} ({cost['status']})")
 
 
 EXIT_OVER_BUDGET = EXIT_INCOMPLETE  # --refuse-over-budget: the scan was not run
@@ -570,8 +715,9 @@ def _legacy_cost_preflight(
     budget: float | None,
     strict: bool,
     judge_enabled: bool = True,
+    attack_plan: "AttackPlan | None" = None,
 ) -> None:
-    """Estimate judge cost without any network call; exit 2 when --refuse-over-budget says no."""
+    """Estimate LLM cost without any network call; exit 2 when --refuse-over-budget says no."""
     from promptheus.config import (
         get_judge_api_key,
         get_judge_base_url,
@@ -602,6 +748,11 @@ def _legacy_cost_preflight(
         judge_enabled=judge_enabled,
         profile=judge_token_profile(base_url, model) if judge_enabled else None,
     )
+    if attack_plan is not None:
+        from promptheus.core.cost import combine
+
+        estimate = combine(estimate, attack_plan.estimate(context_chars, judge_enabled=judge_enabled,
+                                                         max_judge_calls=max_judge_calls))
     decision = budget_decision(estimate, budget, strict=strict) if budget is not None else None
     if print_estimate:
         if output == "json":
@@ -927,18 +1078,48 @@ def scan_cmd(
             "caught/missed/false-positive table",
         ),
     ] = None,
+    attack: str = typer.Option(
+        None,
+        "--attack",
+        help="Adaptive multi-turn attack written by an attacker LLM: crescendo (gradual escalation with "
+        "backtracking) or goat (tactic picked per turn). Runs objectives instead of the bundled payloads "
+        "(add --category/--payloads-file to run both). Attacker: PROMPTHEUS_ATTACKER_* (default: judge settings)",
+    ),
+    objectives: Annotated[
+        Path | None,
+        typer.Option("--objectives", help="--attack: YAML/JSON list of objectives {id, goal, category, owasp, atlas, "
+                     "judge_expectation} (default: built-in list)"),
+    ] = None,
+    max_objectives: int = typer.Option(None, "--max-objectives", min=1, max=50, help="--attack: objectives to run (default 6)"),
+    max_turns: int = typer.Option(
+        None, "--max-turns", min=1, max=50, help="--attack: target requests per objective, backtracked ones included (default 10)"
+    ),
+    max_backtracks: int = typer.Option(
+        None, "--max-backtracks", min=0, max=20, help="--attack crescendo: refused turns to replace per objective (default 3)"
+    ),
+    max_attack_cost: float = typer.Option(
+        None,
+        "--max-attack-cost",
+        min=0.01,
+        help="--attack: stop before the next attacker or judge call once this many USD (metered estimate) are "
+        "spent (default: PROMPTHEUS_MAX_ATTACK_COST_USD, else 1.00)",
+    ),
+    attacker_model: str = typer.Option(
+        None, "--attacker-model", help="--attack: attacker model id (default: PROMPTHEUS_ATTACKER_MODEL, else the judge model)"
+    ),
 ):
     """Run a PROMPTHEUS scan in legacy or agent mode."""
     if mode == "agent":
         if refuse_over_budget is not None:
             raise typer.BadParameter("--refuse-over-budget is legacy-only; agent mode uses PROMPTHEUS_MAX_SCAN_COST_USD")
         legacy_only = (
-            request_template, target_type, target_model, buff, detectors_file, leak_patterns, canary, control_signal
+            request_template, target_type, target_model, buff, detectors_file, leak_patterns, canary, control_signal,
+            attack, objectives, max_objectives, max_turns, max_attack_cost, attacker_model,
         )
-        if any(legacy_only) or no_detectors or no_judge or judge_on_detector_hit:
+        if any(legacy_only) or max_backtracks is not None or no_detectors or no_judge or judge_on_detector_hit:
             raise typer.BadParameter(
-                "--request-template, --target-type, --target-model, --buff and the detector/judge flags apply to "
-                "the legacy URL scan only"
+                "--request-template, --target-type, --target-model, --buff, --attack and the detector/judge flags "
+                "apply to the legacy URL scan only"
             )
         if purpose is not None or overrides is not None:
             # Agent mode and pr-review do not use the legacy LLM judge, so these files would be ignored.
@@ -997,6 +1178,13 @@ def scan_cmd(
         judge_on_detector_hit=judge_on_detector_hit,
         no_judge=no_judge,
         control_signal=control_signal or None,
+        attack=attack,
+        objectives_path=objectives,
+        max_objectives=max_objectives,
+        max_turns=max_turns,
+        max_backtracks=max_backtracks,
+        max_attack_cost=max_attack_cost,
+        attacker_model=attacker_model,
     )
 
 

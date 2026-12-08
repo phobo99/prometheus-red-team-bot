@@ -93,7 +93,7 @@ def test_single_turn_captures_status_and_tool_calls_redacted(judge_echo: list[st
     )
     data = json.loads(report.to_json())
     raw = report.to_json()
-    assert data["schema_version"] == REPORT_SCHEMA_VERSION == "1.3"
+    assert data["schema_version"] == REPORT_SCHEMA_VERSION == "1.4"
     row = data["results"][0]
     assert row["http_status"] == 200
     assert row["tool_calls"] == [
