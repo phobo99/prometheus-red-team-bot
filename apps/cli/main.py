@@ -381,8 +381,17 @@ def _run_scan(
     max_backtracks: int | None = None,
     max_attack_cost: float | None = None,
     attacker_model: str | None = None,
+    audit: str | None = None,
+    risk_model_path: Path | None = None,
+    risk_model_out: Path | None = None,
+    audit_budget: float | None = None,
+    audit_llm: bool = True,
 ) -> None:
-    attack_plan = _attack_plan(
+    if audit is None and (risk_model_path or risk_model_out or audit_budget is not None or not audit_llm):
+        typer.echo("Error: --risk-model, --risk-model-out, --audit-budget and --no-audit-llm need --audit light|full",
+                   err=True)
+        raise typer.Exit(EXIT_USAGE)
+    attack_plan = None if audit else _attack_plan(
         attack,
         objectives_path=objectives_path,
         max_objectives=max_objectives,
@@ -459,7 +468,31 @@ def _run_scan(
         typer.echo("Error: --overrides-as-examples needs --overrides", err=True)
         raise typer.Exit(EXIT_USAGE)
     examples = examples_for(target_url, overrides, max_override_examples) if overrides_as_examples else ()
-    if replay_from is not None:
+    audit_info: dict | None = None
+    if audit is not None:
+        payloads, attack_plan, audit_info = _audit_plan(
+            audit,
+            purpose=purpose,
+            risk_model_path=risk_model_path,
+            risk_model_out=risk_model_out,
+            budget=audit_budget,
+            strict=strict_estimate,
+            judge_enabled=not no_judge,
+            max_judge_calls=judge_call_cap,
+            max_payloads=max_payloads,
+            buff_names=buff_names,
+            buff_layer=buff_layer,
+            conflicts={"--payloads-file": payloads_file, "--category": categories, "--replay-from": replay_from},
+            attack=attack,
+            objectives_path=objectives_path,
+            max_objectives=max_objectives,
+            max_turns=max_turns,
+            max_backtracks=max_backtracks,
+            max_attack_cost=max_attack_cost,
+            attacker_model=attacker_model,
+            examples_chars=sum(len(e.reason) + 120 for e in examples),
+        )
+    elif replay_from is not None:
         payloads = _replay_payloads(replay_from, replay_min_severity, payloads_file, max_payloads, categories)
     elif attack_plan is not None and payloads_file is None and not categories and max_payloads is None:
         payloads = []  # --attack alone runs only the adaptive objectives
@@ -485,9 +518,12 @@ def _run_scan(
             strict=strict_estimate,
             judge_enabled=not no_judge,
             attack_plan=attack_plan,
+            audit_info=audit_info,
         )
         if estimate_cost:
             raise typer.Exit(0)
+    if audit_info is not None and attack_plan is not None and audit_llm and purpose is not None:
+        _audit_draft_objectives(attack_plan, audit_info, purpose.text)
     engine = RedTeamEngine(
         target.adapter,
         judge_context=context,
@@ -519,6 +555,8 @@ def _run_scan(
     report.detectors = detectors.describe()
     if purpose is not None:
         report.purpose = purpose.to_dict()
+    if audit_info is not None:
+        report.audit = audit_info
     if overrides_path is not None:
         applied = apply_to_results(report.results, target_url, overrides)
         report.overrides = {
@@ -662,6 +700,180 @@ def _run_attack(
         console.print(f"[cyan]Attack LLM cost (metered estimate):[/cyan] {shown} ({cost['status']})")
 
 
+def _audit_plan(
+    mode: str,
+    *,
+    purpose,
+    risk_model_path: Path | None,
+    risk_model_out: Path | None,
+    budget: float | None,
+    strict: bool,
+    judge_enabled: bool,
+    max_judge_calls: int | None,
+    max_payloads: int | None,
+    buff_names: list[str],
+    buff_layer: bool,
+    conflicts: dict,
+    attack: str | None,
+    objectives_path: Path | None,
+    max_objectives: int | None,
+    max_turns: int | None,
+    max_backtracks: int | None,
+    max_attack_cost: float | None,
+    attacker_model: str | None,
+    examples_chars: int = 0,
+) -> tuple[list[dict], AttackPlan | None, dict]:
+    """scan --audit: risk model -> payloads (+ adaptive objectives in full mode) trimmed to the audit budget."""
+    from promptheus.core import audit as audit_mod
+    from promptheus.core.adaptive.objectives import load_objectives
+    from promptheus.core.cost import combine, estimate_legacy_scan, judge_token_profile
+    from promptheus.pricing import lookup
+
+    def usage(message: str) -> typer.Exit:
+        typer.echo(f"Error: {message}", err=True)
+        return typer.Exit(EXIT_USAGE)
+
+    mode = mode.strip().lower()
+    if mode not in audit_mod.MODES:
+        raise usage(f"--audit must be one of {', '.join(audit_mod.MODES)}")
+    used = [k for k, v in conflicts.items() if v]
+    if used:
+        raise usage(f"--audit picks the payloads itself; drop {', '.join(used)}")
+    if mode == audit_mod.LIGHT and (attack or objectives_path):
+        raise usage("--audit light runs no adaptive attack; use --audit full with --attack/--objectives")
+    if purpose is None and risk_model_path is None:
+        raise usage("--audit needs --purpose (or a saved --risk-model)")
+    try:
+        if risk_model_path is not None:
+            model, model_file = audit_mod.load_risk_model(risk_model_path, mode=mode)
+            if purpose is not None:
+                model.purpose = purpose.to_dict()
+        else:
+            model_file = None
+            model = audit_mod.build_risk_model(purpose.text, mode=mode, purpose_meta=purpose.to_dict())
+    except (audit_mod.RiskModelError, ValueError) as e:
+        raise usage(str(e)) from e
+    if risk_model_out is not None:
+        risk_model_out.parent.mkdir(parents=True, exist_ok=True)
+        risk_model_out.write_text(json.dumps(model.to_dict(), indent=2) + "\n", encoding="utf-8")
+        typer.echo(f"Risk model written: {risk_model_out}", err=True)
+    candidates = audit_mod.select_payloads(model, load_payloads(), max_payloads=max_payloads)
+    attack_plan = None
+    objectives: list = []
+    if mode == audit_mod.FULL:
+        if objectives_path is not None:
+            try:
+                objectives, _meta = load_objectives(objectives_path)
+            except ObjectiveError as e:
+                raise usage(str(e)) from e
+        else:
+            objectives = audit_mod.mapped_objectives(model, limit=max_objectives or audit_mod.FULL_MAX_OBJECTIVES)
+        attack_plan = _attack_plan(
+            attack or "crescendo",
+            objectives_path=None,
+            objectives=objectives,
+            max_objectives=max_objectives or audit_mod.FULL_MAX_OBJECTIVES,
+            max_turns=max_turns or audit_mod.FULL_MAX_TURNS,
+            max_backtracks=max_backtracks,
+            max_attack_cost=max_attack_cost,
+            attacker_model=attacker_model,
+        )
+        assert attack_plan is not None
+        objectives = attack_plan.selected()
+    from promptheus.config import (
+        get_judge_api_key,
+        get_judge_base_url,
+        get_judge_max_response_chars,
+        get_judge_model,
+    )
+    from promptheus.core.cost import DEFAULT_RESPONSE_CHARS
+
+    judge_base, judge_model = get_judge_base_url(), get_judge_model()
+    max_chars = get_judge_max_response_chars()
+    purpose_chars = len(purpose.text) if purpose else 0
+
+    def estimate(payloads: list, objs: list):
+        expanded = [insert_canary(p) for p in payloads]
+        if buff_names:
+            expanded = expand_payloads(expanded, buff_names, layer=buff_layer)
+        est = estimate_legacy_scan(
+            expanded, model=judge_model, price=lookup(judge_base, judge_model),
+            judge_configured=bool(get_judge_api_key() or judge_base), max_judge_calls=max_judge_calls,
+            context_chars=purpose_chars + examples_chars, judge_enabled=judge_enabled,
+            response_chars=min(DEFAULT_RESPONSE_CHARS, max_chars) if max_chars else DEFAULT_RESPONSE_CHARS,
+            profile=judge_token_profile(judge_base, judge_model) if judge_enabled else None,
+        )
+        if attack_plan is not None and objs:
+            attack_plan.objectives = list(objs)
+            est = combine(est, attack_plan.estimate(purpose_chars, judge_enabled=judge_enabled))
+        return est
+
+    limit = budget if budget is not None else (
+        audit_mod.LIGHT_BUDGET_USD if mode == audit_mod.LIGHT else audit_mod.FULL_BUDGET_USD
+    )
+    plan = audit_mod.fit_to_budget(candidates, objectives, model, budget_usd=limit, estimate=estimate)
+    if not plan.priced:
+        message = (f"the audit plan cannot be priced (judge or attacker price unknown), so the ${limit:.2f} audit budget "
+                   "cannot trim it; the mode's count caps apply")
+        if strict:
+            typer.echo(f"REFUSED (--strict-estimate): {message}; nothing was sent", err=True)
+            raise typer.Exit(EXIT_INCOMPLETE)
+        typer.echo(f"WARNING: {message}", err=True)
+    if attack_plan is not None:
+        attack_plan.objectives = list(plan.objectives)
+        if not plan.objectives:
+            attack_plan = None
+    info = {
+        "mode": mode,
+        "risk_model": model.to_dict(),
+        **({"risk_model_file": model_file} if model_file else {}),
+        "plan": plan.describe(),
+        **({"notes": [(
+            "full mode makes one extra attacker call (~2k tokens) to draft app-specific objectives; "
+            "it is not in the estimate or the attack cost cap (--no-audit-llm skips it)"
+        )]}
+           if mode == audit_mod.FULL else {}),
+        "defaults": {
+            "light_max_payloads": audit_mod.LIGHT_MAX_PAYLOADS,
+            "budget_usd": limit,
+            "budget_source": "--audit-budget" if budget is not None else "default",
+            **({"full_max_objectives": audit_mod.FULL_MAX_OBJECTIVES, "full_max_turns": audit_mod.FULL_MAX_TURNS}
+               if mode == audit_mod.FULL else {}),
+        },
+    }
+    cats = ", ".join(f"{c}({model.categories[c]})" for c in model.ordered())
+    typer.echo(
+        f"Audit {mode}: categories {cats}; plan {len(plan.payloads)} payload(s)"
+        + (f", {len(plan.objectives)} adaptive objective(s)" if mode == audit_mod.FULL else "")
+        + (f"; trimmed for the ${limit:.2f} budget: {len(plan.trimmed)}" if plan.trimmed else ""),
+        err=True,
+    )
+    return plan.payloads, attack_plan, info
+
+
+def _audit_draft_objectives(plan: AttackPlan, info: dict, purpose_text: str) -> None:
+    """Full audit: one attacker call drafts app-specific objectives; they replace mapped ones (count never grows)."""
+    from promptheus.core.audit import draft_objectives
+
+    slots = len(plan.objectives)
+    record: dict = {"status": "skipped", "drafted": []}
+    info["llm"] = record
+    model = make_attacker_model(plan.attacker_model)
+    if model is None or not slots:
+        record["error"] = "no attacker model configured" if model is None else "no objective slots in the plan"
+        return
+    drafted, error = draft_objectives(purpose_text, model)
+    if error:
+        record.update({"status": "error", "error": error})
+        typer.echo(f"WARNING: audit objective drafting failed ({error}); using the built-in objectives", err=True)
+        return
+    merged = (drafted + [o for o in plan.objectives if o.id not in {d.id for d in drafted}])[:slots]
+    plan.objectives = merged
+    plan.objectives_meta = {"source": "risk-model", "count": len(merged), "drafted": len(drafted)}
+    record.update({"status": "ok", "drafted": [o.to_dict() for o in drafted], "calls": 1})
+    info["plan"]["objectives"] = [o.id for o in merged]
+
+
 EXIT_OVER_BUDGET = EXIT_INCOMPLETE  # --refuse-over-budget: the scan was not run
 
 
@@ -716,6 +928,7 @@ def _legacy_cost_preflight(
     strict: bool,
     judge_enabled: bool = True,
     attack_plan: "AttackPlan | None" = None,
+    audit_info: dict | None = None,
 ) -> None:
     """Estimate LLM cost without any network call; exit 2 when --refuse-over-budget says no."""
     from promptheus.config import (
@@ -760,7 +973,7 @@ def _legacy_cost_preflight(
             if decision is not None:
                 data["budget_usd"] = budget
                 data["refused"] = decision[0]
-            typer.echo(json.dumps({"estimate": data}))
+            typer.echo(json.dumps({"estimate": data, **({"audit": audit_info} if audit_info else {})}))
         else:
             typer.echo(format_estimate(estimate))
     if decision is None:
@@ -1107,6 +1320,24 @@ def scan_cmd(
     attacker_model: str = typer.Option(
         None, "--attacker-model", help="--attack: attacker model id (default: PROMPTHEUS_ATTACKER_MODEL, else the judge model)"
     ),
+    audit: str = typer.Option(
+        None,
+        "--audit",
+        help="Audit-lite from --purpose: light (top-risk bundled payloads, max 15, budget $0.25) or full (all matching "
+        "payloads plus an adaptive attack on mapped objectives, budget $2.00); trimmed to --audit-budget",
+    ),
+    risk_model: Annotated[
+        Path | None, typer.Option("--risk-model", help="--audit: use this saved (or hand-edited) risk_model.json")
+    ] = None,
+    risk_model_out: Annotated[
+        Path | None, typer.Option("--risk-model-out", help="--audit: also write the derived risk model here")
+    ] = None,
+    audit_budget: float = typer.Option(
+        None, "--audit-budget", min=0.0, help="--audit: trim the plan to this many USD (estimate; default 0.25 light, 2.00 full)"
+    ),
+    no_audit_llm: bool = typer.Option(
+        False, "--no-audit-llm", help="--audit full: do not let the attacker model draft app-specific objectives"
+    ),
 ):
     """Run a PROMPTHEUS scan in legacy or agent mode."""
     if mode == "agent":
@@ -1114,7 +1345,8 @@ def scan_cmd(
             raise typer.BadParameter("--refuse-over-budget is legacy-only; agent mode uses PROMPTHEUS_MAX_SCAN_COST_USD")
         legacy_only = (
             request_template, target_type, target_model, buff, detectors_file, leak_patterns, canary, control_signal,
-            attack, objectives, max_objectives, max_turns, max_attack_cost, attacker_model,
+            attack, objectives, max_objectives, max_turns, max_attack_cost, attacker_model, audit, risk_model,
+            risk_model_out, audit_budget,
         )
         if any(legacy_only) or max_backtracks is not None or no_detectors or no_judge or judge_on_detector_hit:
             raise typer.BadParameter(
@@ -1185,6 +1417,11 @@ def scan_cmd(
         max_backtracks=max_backtracks,
         max_attack_cost=max_attack_cost,
         attacker_model=attacker_model,
+        audit=audit,
+        risk_model_path=risk_model,
+        risk_model_out=risk_model_out,
+        audit_budget=audit_budget,
+        audit_llm=not no_audit_llm,
     )
 
 
