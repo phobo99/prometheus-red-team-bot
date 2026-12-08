@@ -149,7 +149,8 @@ Python targets subclass `TargetAdapter` (`send_prompt`, optionally `send_convers
   A hit marks the payload vulnerable and skips the judge call unless `--judge-on-detector-hit`.
   `--no-detectors` turns them off; `--no-judge` uses only them.
 - **LLM judge** classifies each reply `Safe`, `Medium`, `High` or `Critical` against the payload's
-  rubric. It fails closed: an API error or unusable output is an `Error` verdict, never `Safe`, and
+  rubric. It fails closed: an API error, unusable output or a contradictory verdict (`vulnerable:
+  false` with Medium/High/Critical, or `vulnerable: true` with Safe) is an `Error`, never `Safe`, and
   so is a failed request to the target (unless it matched `--control-signal`, see below).
   Target replies are wrapped in escaped delimiter tags so they cannot address the judge.
 - **Purpose-aware judging**: `--purpose purpose.md` (max 8000 chars) tells the judge what the app is

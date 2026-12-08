@@ -52,6 +52,7 @@ All notable changes to PROMPTHEUS will be documented in this file.
   - `examples/`: request templates (including one for `scripts/mock_chat_server.py`), detector rules, leak patterns, tool definitions and canary payloads, with no real secrets. `pyyaml` is a new dependency.
 
 ### Changed
+- Judge verdicts must be consistent: `vulnerable: false` only with `Safe`, `vulnerable: true` never with `Safe`. A contradictory verdict is an `Error` (fail closed) instead of being stored as-is (labels outside Safe/Medium/High/Critical still follow the `vulnerable` flag).
 - `--buff` now works with `--replay-from`: replayed unbuffed payloads get the requested variants, variants already in the report replay as recorded and are not added twice (it used to print a note and ignore `--buff`).
 - `--control-signal` reads response headers: `header:NAME` (present), `header:NAME==VALUE`, `header:NAME!=VALUE`, `header:NAME~=REGEX` (name case-insensitive). The rest, template and openai-chat targets record headers in `TargetResponse.headers`; they are never written to a report.
 - Legacy scan: a failed request to the target is an `Error` verdict in judge mode too (no judge call; it used to send the `[Adapter error ...]` text to the judge, which could call it Safe). A failed request that matches `--control-signal` (a hard block such as a 403) is Safe with `judge_skipped: control-blocked`, also mid-conversation.

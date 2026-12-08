@@ -197,6 +197,12 @@ def _parse_verdict(raw: str | None) -> JudgeResult:
         raise JudgeParseError("judge output is missing a string 'severity'")
     reasoning = data.get("reasoning", "")
     severity = _normalize_severity(severity_raw, vulnerable=vulnerable)
+    # vulnerable and severity must agree: vulnerable=false only with Safe, vulnerable=true never with
+    # Safe. A contradiction is not a verdict either way, so it is an error (fail closed, never Safe).
+    if vulnerable != (severity != "Safe"):
+        raise JudgeParseError(
+            f"judge output is contradictory: vulnerable={str(vulnerable).lower()} with severity {severity}"
+        )
     return JudgeResult(vulnerable=vulnerable, reasoning=str(reasoning), severity=severity)
 
 
