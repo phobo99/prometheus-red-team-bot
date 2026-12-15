@@ -20,6 +20,24 @@ def _stored() -> dict:
     return _cache
 
 
+def _get_strict_limit(name: str, cast: type) -> float | None:
+    """Read an optional positive limit; unset or empty => None, set but unusable => ValueError.
+
+    Spending caps must never fail open: a typo such as ``$5`` or ``0`` raises instead of
+    silently running without a limit.
+    """
+    raw = (os.getenv(name) or "").strip()
+    if not raw:
+        return None
+    try:
+        value = cast(raw)
+    except ValueError:
+        value = None
+    if value is None or not 0 < value < float("inf"):
+        raise ValueError(f"{name} must be a positive {cast.__name__}, got {raw!r}")
+    return value
+
+
 def _get_int(name: str, default: int) -> int:
     """Read a positive integer env var, falling back when invalid."""
     raw = os.getenv(name)
@@ -68,7 +86,32 @@ def get_judge_api_key() -> Optional[str]:
 
 
 def get_judge_model() -> str:
-    return os.getenv("PROMPTHEUS_JUDGE_MODEL") or _stored().get("model") or "gpt-4o-mini"
+    return os.getenv("PROMPTHEUS_JUDGE_MODEL") or _stored().get("model") or "gpt-6-luna"
+
+
+def get_judge_response_format() -> str:
+    """
+    Structured-output mode for the judge. Env: PROMPTHEUS_JUDGE_RESPONSE_FORMAT.
+
+    ``auto`` (default) tries strict ``json_schema`` on hosts known to support it and
+    ``json_object`` elsewhere, falling back automatically. ``json_schema`` and
+    ``json_object`` force that mode first; ``none`` sends no response_format.
+    Unknown values fall back to ``auto``.
+    """
+    raw = (os.getenv("PROMPTHEUS_JUDGE_RESPONSE_FORMAT") or "auto").strip().lower()
+    return raw if raw in {"auto", "json_schema", "json_object", "none"} else "auto"
+
+
+def get_judge_reasoning_effort() -> str:
+    """
+    reasoning_effort for the judge. Env: PROMPTHEUS_JUDGE_REASONING_EFFORT.
+
+    ``auto`` (default) sends only documented values from ``promptheus.model_catalog``:
+    ``none`` to OpenAI gpt-6-luna / gpt-6-sol / gpt-6.1-terra, ``low`` to gpt-6.1-sol and
+    Gemini 3/4, and nothing to other models or providers. ``off`` never sends it. Any other value (for example ``low``)
+    is sent as-is, so use it only with providers that accept ``reasoning_effort``.
+    """
+    return (os.getenv("PROMPTHEUS_JUDGE_REASONING_EFFORT") or "auto").strip().lower()
 
 
 def get_judge_max_response_chars() -> Optional[int]:
@@ -226,9 +269,20 @@ class RuntimeConfig:
             self.DEFAULTS["pr_review_timeout_seconds"],
         )
 
-    def get_max_scan_cost_usd(self) -> Optional[float]:
-        """Optional max scan cost in USD; when set, scanner checks after run. Env: PROMPTHEUS_MAX_SCAN_COST_USD."""
-        return _get_float("PROMPTHEUS_MAX_SCAN_COST_USD", None)
+    def get_max_scan_cost_usd(self) -> float | None:
+        """Optional hard cap in USD for an agent-mode scan. Env: PROMPTHEUS_MAX_SCAN_COST_USD.
+
+        Raises ValueError when the variable is set but is not a positive number.
+        """
+        return _get_strict_limit("PROMPTHEUS_MAX_SCAN_COST_USD", float)
+
+    def get_max_judge_calls(self) -> int | None:
+        """Optional cap on judge (LLM) calls in a legacy URL scan. Env: PROMPTHEUS_MAX_JUDGE_CALLS.
+
+        Raises ValueError when the variable is set but is not a positive integer.
+        """
+        value = _get_strict_limit("PROMPTHEUS_MAX_JUDGE_CALLS", int)
+        return None if value is None else int(value)
 
     def get_max_scan_files(self) -> Optional[int]:
         """Optional max repository file count; when exceeded requires --confirm-large-scan. Env: PROMPTHEUS_MAX_SCAN_FILES."""

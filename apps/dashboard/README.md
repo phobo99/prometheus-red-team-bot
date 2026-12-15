@@ -10,4 +10,4 @@ streamlit run apps/dashboard/main.py
 streamlit run promptheus/interfaces/dashboard.py
 ```
 
-Requires: `promptheus[dashboard]` (or `promptheus[all]`).
+Requires: `promptheus-ai` (Streamlit is a core dependency; there is no `dashboard` extra).

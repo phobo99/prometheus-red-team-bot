@@ -1,1 +1,1 @@
-"""FastAPI server app for desktop/mobile clients."""
+"""FastAPI server app for desktop and other clients."""

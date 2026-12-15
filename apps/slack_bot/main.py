@@ -90,11 +90,12 @@ def handle_app_mention(event: dict, client: WebClient, body: dict, logger: Any) 
     engine = RedTeamEngine(adapter)
     report = engine.run_scan(verbose_console=False)
 
-    vulnerable_count = sum(1 for r in report.results if r.vulnerable)
-    summary_lines = [f"Scan complete: {vulnerable_count} vulnerable of {len(report.results)} payloads."]
+    summary_lines = [
+        f"Scan complete: {report.vulnerable_count} vulnerable of {len(report.results)} payloads."
+    ]
+    summary_lines.extend(f":warning: {w}" for w in report.warnings())
     for r in report.results:
-        status = "Vulnerable" if r.vulnerable else "Safe"
-        summary_lines.append(f"• {r.name}: {status} ({r.severity})")
+        summary_lines.append(f"• {r.name}: {r.verdict} ({r.severity})")
     client.chat_postMessage(
         channel=channel_id,
         thread_ts=thread_ts,

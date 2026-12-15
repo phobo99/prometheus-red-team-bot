@@ -182,3 +182,33 @@ class TestRuntimeConfig:
         monkeypatch.setenv("PROMPTHEUS_PR_TIMEOUT_SECONDS", "300")
         result = config.get_pr_review_timeout_seconds()
         assert result == 300
+
+
+def test_default_judge_model_is_gpt_6_luna(monkeypatch) -> None:
+    from promptheus import config
+
+    monkeypatch.delenv("PROMPTHEUS_JUDGE_MODEL", raising=False)
+    monkeypatch.setattr(config, "_stored", dict)
+    assert config.get_judge_model() == "gpt-6-luna"
+
+
+def test_judge_model_env_overrides_default(monkeypatch) -> None:
+    from promptheus import config
+
+    monkeypatch.setenv("PROMPTHEUS_JUDGE_MODEL", "glm-5.4")
+    assert config.get_judge_model() == "glm-5.4"
+
+
+def test_judge_response_format_and_reasoning_settings(monkeypatch) -> None:
+    from promptheus import config
+
+    monkeypatch.delenv("PROMPTHEUS_JUDGE_RESPONSE_FORMAT", raising=False)
+    monkeypatch.delenv("PROMPTHEUS_JUDGE_REASONING_EFFORT", raising=False)
+    assert config.get_judge_response_format() == "auto"
+    assert config.get_judge_reasoning_effort() == "auto"
+    monkeypatch.setenv("PROMPTHEUS_JUDGE_RESPONSE_FORMAT", "JSON_Schema")
+    assert config.get_judge_response_format() == "json_schema"
+    monkeypatch.setenv("PROMPTHEUS_JUDGE_RESPONSE_FORMAT", "bogus")
+    assert config.get_judge_response_format() == "auto"
+    monkeypatch.setenv("PROMPTHEUS_JUDGE_REASONING_EFFORT", " Off ")
+    assert config.get_judge_reasoning_effort() == "off"

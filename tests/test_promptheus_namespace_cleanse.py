@@ -29,6 +29,14 @@ def _iter_repo_files() -> list[Path]:
     return files
 
 
+
+def _is_allowed_attribution(rel_path: Path, line: str) -> bool:
+    """Allow the README inspired-by credit line; it is attribution, not a leftover namespace."""
+    if str(rel_path) != "README.md":
+        return False
+    lowered = line.lower()
+    return "inspired by" in lowered and FORBIDDEN_TOKEN in lowered
+
 def test_repository_contains_no_legacy_namespace_references() -> None:
     offenders: list[str] = []
 
@@ -46,6 +54,8 @@ def test_repository_contains_no_legacy_namespace_references() -> None:
 
         matches = []
         for line_number, line in enumerate(text.splitlines(), start=1):
+            if _is_allowed_attribution(rel_path, line):
+                continue
             lowered = line.lower()
             if FORBIDDEN_TOKEN in lowered or FORBIDDEN_ARTIFACT_DIR in lowered:
                 matches.append(f"{line_number}:{line.strip()}")

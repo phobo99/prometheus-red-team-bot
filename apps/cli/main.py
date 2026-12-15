@@ -2,26 +2,37 @@
 
 import asyncio
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import typer
 from rich.console import Console
 from rich.table import Table
 
+from apps.cli.wizard import run_wizard
 from promptheus.adapters.rest import RestAPITarget
-from promptheus.config import get_resolved_config_display, reload_config
+from promptheus.config import config, get_resolved_config_display, reload_config
 from promptheus.config_store import config_exists
 from promptheus.core.attacks import load_payloads
+from promptheus.core.attacks.loader import CATEGORIES, filter_payloads
 from promptheus.core.engine import RedTeamEngine
-from promptheus.diff import get_diff_from_commit_list, get_diff_from_commits, get_last_n_commits, parse_unified_diff
+from promptheus.diff import (
+    get_diff_from_commit_list,
+    get_diff_from_commits,
+    get_last_n_commits,
+    parse_unified_diff,
+)
 from promptheus.diff.parser import DiffContext
 from promptheus.scanner import Scanner
-from promptheus.scanner.scanner import _EstimateCostExit
-
-from apps.cli.wizard import run_wizard
+from promptheus.scanner.scanner import ScanBudgetExceeded, _EstimateCostExit
 
 app = typer.Typer(help="PROMPTHEUS Red-Team CLI")
+
+# Exit code when the scan is incomplete, not clean: payloads could not be judged or were not run
+# (judge error, judge-call cap) or an agent scan stopped at its cost cap.
+EXIT_JUDGE_ERROR = 2
+EXIT_INCOMPLETE = EXIT_JUDGE_ERROR
+EXIT_USAGE = 1
 
 
 def _build_diff_context(repo_path: str, commit_range: str | None, last_n: int | None):
@@ -62,13 +73,17 @@ def _ensure_configured() -> None:
 def _save_report(content: str, *, prefix: str) -> Path:
     reports_dir = Path(__file__).resolve().parents[2] / "data" / "reports"
     reports_dir.mkdir(parents=True, exist_ok=True)
-    ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    ts = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
     out_path = reports_dir / f"{prefix}_{ts}.json"
     out_path.write_text(content, encoding="utf-8")
     return out_path
 
 
-def _load_payloads(payloads_file: Path | None, max_payloads: int | None) -> list[dict]:
+def _load_payloads(
+    payloads_file: Path | None,
+    max_payloads: int | None,
+    categories: list[str] | None = None,
+) -> list[dict]:
     if payloads_file is not None:
         if not payloads_file.is_file():
             raise typer.BadParameter(f"Payloads file not found: {payloads_file}")
@@ -76,6 +91,10 @@ def _load_payloads(payloads_file: Path | None, max_payloads: int | None) -> list
             payloads = json.load(f)
     else:
         payloads = load_payloads()
+    try:
+        payloads = filter_payloads(payloads, categories)
+    except ValueError as e:
+        raise typer.BadParameter(str(e)) from e
     if max_payloads is not None:
         payloads = payloads[:max_payloads]
     return payloads
@@ -89,18 +108,37 @@ def _run_scan(
     max_payloads: int | None = None,
     save_report: bool = False,
     payload_field: str = "prompt",
+    categories: list[str] | None = None,
+    messages_field: str | None = None,
+    max_judge_calls: int | None = None,
 ) -> None:
     _ensure_configured()
-    payloads = _load_payloads(payloads_file, max_payloads)
-    adapter = RestAPITarget(target_url, json_key_prompt=payload_field)
+    try:
+        # The flag wins over PROMPTHEUS_MAX_JUDGE_CALLS; a malformed env value is an error, not "no cap".
+        judge_call_cap = max_judge_calls if max_judge_calls is not None else config.get_max_judge_calls()
+    except ValueError as e:
+        typer.echo(f"Error: {e}", err=True)
+        raise typer.Exit(EXIT_USAGE) from e
+    payloads = _load_payloads(payloads_file, max_payloads, categories)
+    adapter = RestAPITarget(target_url, json_key_prompt=payload_field, json_key_messages=messages_field)
     engine = RedTeamEngine(adapter)
-    report = engine.run_scan(payloads=payloads, verbose_console=(output != "json"))
+    report = engine.run_scan(
+        payloads=payloads,
+        verbose_console=(output != "json"),
+        max_judge_calls=judge_call_cap,
+    )
     if output == "json":
         typer.echo(report.to_json())
     if save_report:
         out_path = _save_report(report.to_json(), prefix="scan_report")
         if output != "json":
             Console().print(f"[cyan]Report saved:[/cyan] {out_path}")
+    if output == "json":
+        # Text mode already printed these warnings in the summary; keep JSON on stdout clean.
+        for warning in report.warnings():
+            typer.echo(f"WARNING: {warning}", err=True)
+    if report.error_count or report.skipped_count:
+        raise typer.Exit(EXIT_INCOMPLETE)
 
 
 def _run_agent_scan(
@@ -125,14 +163,33 @@ def _run_agent_scan(
             raise typer.BadParameter("--dast-url is required when --dast is enabled")
         scanner.configure_dast(dast_url)
     try:
+        config.get_max_scan_cost_usd()  # fail early on a malformed cap instead of scanning uncapped
+    except ValueError as e:
+        typer.echo(f"Error: {e}", err=True)
+        raise typer.Exit(EXIT_USAGE) from e
+    try:
         result = asyncio.run(scanner.scan(target_path))
         if output == "json":
             typer.echo(result.to_json())
     except _EstimateCostExit:
         raise typer.Exit(0)
+    except ScanBudgetExceeded as e:
+        # Incomplete scan, not a usage error: same exit code as "some payloads were not judged".
+        typer.echo(f"ERROR: {e}", err=True)
+        if output == "json":
+            typer.echo(
+                json.dumps(
+                    {
+                        "status": "budget_exceeded",
+                        "total_cost_usd": round(e.total_cost, 4),
+                        "max_cost_usd": e.max_cost,
+                    }
+                )
+            )
+        raise typer.Exit(EXIT_INCOMPLETE) from e
     except RuntimeError as e:
         # Handle scan errors including timeout - error already displayed by scanner
-        raise typer.Exit(1)
+        raise typer.Exit(EXIT_USAGE)
 
 
 @app.callback(invoke_without_command=True)
@@ -180,6 +237,14 @@ def main(
     _run_scan(target_url, output=output)
 
 
+_CATEGORY_OPTION = typer.Option(
+    None,
+    "--category",
+    "-c",
+    help=f"Only run payloads in this category (repeatable, legacy mode). One of: {', '.join(CATEGORIES)}",
+)
+
+
 @app.command("scan")
 def scan_cmd(
     target_url: str = typer.Option(None, "--target-url", "-u", help="Target API URL for legacy scanning"),
@@ -200,6 +265,20 @@ def scan_cmd(
     max_payloads: int = typer.Option(None, "--max-payloads", min=1, help="Limit number of payloads to run (legacy mode)"),
     save_report: bool = typer.Option(False, "--save-report", help="Save scan report to data/reports/ (legacy mode)"),
     payload_field: str = typer.Option("prompt", "--payload-field", help="JSON field name for the prompt (legacy mode, e.g. 'message', 'prompt', 'input')"),
+    category: list[str] = _CATEGORY_OPTION,
+    max_judge_calls: int = typer.Option(
+        None,
+        "--max-judge-calls",
+        min=1,
+        help="Stop before the next payload once this many judge (LLM) calls are used; unrun payloads are "
+        "reported as skipped and the exit code is 2 (legacy mode; env: PROMPTHEUS_MAX_JUDGE_CALLS)",
+    ),
+    messages_field: str = typer.Option(
+        None,
+        "--messages-field",
+        help="For multi-turn payloads, also send the full chat history (role/content list) under this JSON "
+        "field, for stateless endpoints (legacy mode, e.g. 'messages')",
+    ),
 ):
     """Run a PROMPTHEUS scan in legacy or agent mode."""
     if mode == "agent":
@@ -226,6 +305,9 @@ def scan_cmd(
         max_payloads=max_payloads,
         save_report=save_report,
         payload_field=payload_field,
+        categories=category or None,
+        messages_field=messages_field or None,
+        max_judge_calls=max_judge_calls,
     )
 
 

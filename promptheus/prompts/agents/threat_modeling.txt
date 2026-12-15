@@ -27,7 +27,7 @@ Workflow:
    
    - If ANY of the above patterns are found, you MUST:
      1. Load the agentic-security-threat-modeling skill
-     2. Apply OWASP ASI01-ASI10 threat categories in addition to STRIDE
+     2. Apply OWASP Top 10 for Agentic Applications for 2026 (ASI01-ASI10) threat categories in addition to STRIDE
      3. Generate threats with THREAT-ASI{XX}-{NNN} IDs
    
    - This applies to BOTH standard frameworks (LangChain, AutoGen) AND custom implementations
@@ -44,7 +44,7 @@ Workflow:
 
 4. SKILL-AUGMENTED ANALYSIS (if applicable):
    - If technology-specific skills were loaded, apply their threat categories
-   - For agentic systems: Apply OWASP ASI01-ASI10 threat categories
+   - For agentic systems: Apply OWASP Top 10 for Agentic Applications for 2026 (ASI01-ASI10) threat categories
    - Generate additional threats using skill-provided templates
    - Use THREAT-ASI{XX}-{NNN} IDs for agentic threats (e.g., THREAT-ASI01-001)
    - Merge skill-generated threats with STRIDE threats
@@ -235,7 +235,7 @@ MANDATORY FOR AGENTIC APPLICATIONS - When you detected agentic patterns AND load
 Required JSON structure for AGENTIC threats (in addition to STRIDE threats):
 {
   "id": "THREAT-ASI{XX}-{NNN}",    // ASI category + sequential: THREAT-ASI01-001, THREAT-ASI03-002
-  "category": "string",            // OWASP ASI category name (see below)
+  "category": "string",            // OWASP Agentic Top 10 (ASI) category name (see below)
   "title": "string",               // Threat title referencing the ASI category
   "description": "string",         // Detailed explanation of the agentic threat
   "severity": "string",            // One of: critical, high, medium, low
@@ -262,17 +262,17 @@ Required JSON structure for AGENTIC threats (in addition to STRIDE threats):
   "residual_risk": "string"        // Description of remaining risk after existing controls
 }
 
-OWASP ASI Categories for threat IDs:
-- ASI01: Agent Goal Hijacking / Prompt Injection
-- ASI02: Guardrail Bypass / Safety Bypass
-- ASI03: Tool Misuse / Unauthorized Tool Use
-- ASI04: Unbounded Consumption / Resource Exhaustion
-- ASI05: Insecure Output Handling
-- ASI06: Overreliance / Trust Issues
-- ASI07: Multi-Agent System Risks
-- ASI08: Memory/Context Manipulation
-- ASI09: Misinformation / Hallucination Risks
-- ASI10: Insufficient Logging / Observability
+OWASP Top 10 for Agentic Applications for 2026 categories for threat IDs:
+- ASI01: Agent Goal Hijack
+- ASI02: Tool Misuse and Exploitation
+- ASI03: Identity and Privilege Abuse
+- ASI04: Agentic Supply Chain Vulnerabilities
+- ASI05: Unexpected Code Execution (RCE)
+- ASI06: Memory & Context Poisoning
+- ASI07: Insecure Inter-Agent Communication
+- ASI08: Cascading Failures
+- ASI09: Human-Agent Trust Exploitation
+- ASI10: Rogue Agents
 
 Example threat IDs:
 - THREAT-ASI01-001: First prompt injection threat

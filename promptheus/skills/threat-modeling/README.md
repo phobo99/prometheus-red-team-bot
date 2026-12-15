@@ -21,7 +21,7 @@ Skills provide specialized threat modeling methodologies that augment the generi
 ## Current Skills
 
 ### agentic-security
-**Purpose**: Identify agentic AI security threats based on OWASP Top 10 for Agentic Applications 2026. Augments generic STRIDE analysis with agent-specific threat categories (ASI01-ASI10).
+**Purpose**: Identify agentic AI security threats based on OWASP Top 10 for Agentic Applications for 2026. Augments generic STRIDE analysis with agent-specific threat categories (ASI01-ASI10).
 
 **Trigger Patterns**: 
 - Agent orchestration frameworks (LangChain, AutoGen, CrewAI, Claude Agent SDK)
@@ -32,7 +32,7 @@ Skills provide specialized threat modeling methodologies that augment the generi
 - RAG implementations
 - Sandbox/container execution for AI
 
-**Output**: Additional threats with IDs like `THREAT-ASI01-001` mapped to OWASP ASI01-ASI10 categories, including risk assessment fields:
+**Output**: Additional threats with IDs like `THREAT-ASI01-001` mapped to the OWASP Top 10 for Agentic Applications for 2026 categories (ASI01-ASI10), including risk assessment fields:
 - `existing_controls`: Controls found in codebase
 - `control_effectiveness`: none/partial/substantial
 - `attack_complexity`, `likelihood`, `impact`, `risk_score`

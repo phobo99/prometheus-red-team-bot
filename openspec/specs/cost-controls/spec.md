@@ -14,6 +14,25 @@ The system SHALL support an optional per-scan cost limit (e.g. via `PROMPTHEUS_M
 - **WHEN** no cost limit is configured
 - **THEN** the scan SHALL proceed without cost-based stopping
 
+#### Scenario: Budget already spent before a run starts
+
+- **WHEN** cumulative cost already reached the limit and another subagent session would start
+- **THEN** the scanner SHALL not start it, and the remaining budget of a session that does start SHALL be passed to the agent SDK as its own hard limit
+
+#### Scenario: Budget stop is an incomplete scan
+
+- **WHEN** a scan stops because of the cost limit
+- **THEN** the CLI SHALL exit with code 2 (incomplete, not clean), distinct from exit code 1 (usage or setup error), and a malformed limit value SHALL be a usage error rather than disable the limit
+
+### Requirement: Optional judge-call cap for the legacy URL scan
+
+The legacy URL scan SHALL support an optional cap on judge (LLM) calls (`PROMPTHEUS_MAX_JUDGE_CALLS` or `--max-judge-calls`). Before each payload the engine SHALL stop if that payload's judge calls would exceed the cap, SHALL list the unrun payloads as skipped, SHALL NOT report them as Safe, and the CLI SHALL exit with code 2.
+
+#### Scenario: Cap reached mid-scan
+
+- **WHEN** the next payload needs more judge calls than remain under the cap
+- **THEN** the scan stops, the report is not clean, and the skipped payload ids are listed in the report summary
+
 ### Requirement: Optional repo size and file-count limits
 
 The system SHALL support optional limits on repository size (e.g. max files or max total size). When limits are set and the repository exceeds them at scan start, the system SHALL either require explicit user confirmation (e.g. `--confirm-large-scan`) or SHALL refuse to start and SHALL explain the limit.

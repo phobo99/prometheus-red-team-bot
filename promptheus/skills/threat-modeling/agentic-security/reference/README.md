@@ -1,6 +1,6 @@
 # Agentic Security Reference Guide
 
-This document provides reference materials for detecting agentic patterns and mapping threats to OWASP ASI categories.
+This document provides reference materials for detecting agentic patterns and mapping threats to the OWASP Top 10 for Agentic Applications for 2026 categories (ASI01-ASI10).
 
 ## Table of Contents
 - [Framework Detection Patterns](#framework-detection-patterns)

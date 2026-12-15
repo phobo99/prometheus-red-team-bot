@@ -113,6 +113,25 @@ class _EstimateCostExit(Exception):
     """Raised when --estimate-cost is used; CLI should exit 0."""
 
 
+class ScanBudgetExceeded(RuntimeError):
+    """The agent scan stopped because PROMPTHEUS_MAX_SCAN_COST_USD was reached.
+
+    The scan is incomplete: later subagents did not run. Artifacts written so far stay in
+    ``.promptheus/``. The CLI maps this to exit code 2 (incomplete, not clean).
+    """
+
+    def __init__(self, total_cost: float, max_cost: float, completed: list[str] | None = None):
+        self.total_cost = total_cost
+        self.max_cost = max_cost
+        self.completed = list(completed or [])
+        done = ", ".join(self.completed) if self.completed else "none"
+        super().__init__(
+            f"Scan budget exceeded: ${total_cost:.4f} spent, limit ${max_cost:.2f} "
+            f"(PROMPTHEUS_MAX_SCAN_COST_USD). Stopped before the next subagent; "
+            f"subagents completed in the last run: {done}. The scan is incomplete."
+        )
+
+
 __all__ = [
     "Scanner",
     "ProgressTracker",
@@ -464,7 +483,7 @@ ARCHITECTURE CONTEXT:
             # (NEW_FILE_HUNK_MAX_LINES=200, NEW_FILE_ANCHOR_MAX_LINES=120)
             # producing larger prompts that need more time on big repos.
             await asyncio.wait_for(_run_llm_exchange(), timeout=240)
-    except (OSError, asyncio.TimeoutError, RuntimeError):
+    except (TimeoutError, OSError, RuntimeError):
         logger.warning(
             "Hypothesis generation timed out or failed — downstream review passes may lack context",
         )
@@ -571,7 +590,7 @@ CANDIDATE FINDINGS JSON:
 
             # 240s timeout — matches hypothesis generation timeout.
             await asyncio.wait_for(_run_llm_exchange(), timeout=240)
-    except (OSError, asyncio.TimeoutError, RuntimeError):
+    except (TimeoutError, OSError, RuntimeError):
         logger.warning(
             "PR finding refinement timed out or failed — unrefined findings will be retained",
         )
@@ -1920,8 +1939,27 @@ Only report findings at or above: {severity_threshold}
             warnings=state.warnings,
         )
 
+    def _budget_for_next_run(self, concurrent_runs: int = 1) -> tuple[float | None, float | None]:
+        """Return ``(cap, per-run budget)`` before starting an agent session.
+
+        Raises ScanBudgetExceeded when the cumulative cost already reached the cap, so no new
+        subagent starts. When several sessions run at once the remaining budget is split
+        evenly, so together they cannot overshoot it.
+        """
+        cap = config.get_max_scan_cost_usd()
+        if cap is None:
+            return None, None
+        remaining = cap - self.total_cost
+        if remaining <= 0:
+            raise ScanBudgetExceeded(self.total_cost, cap)
+        return cap, remaining / max(1, concurrent_runs)
+
     async def _execute_scan(
-        self, repo: Path, single_subagent: Optional[str] = None, resume_from: Optional[str] = None
+        self,
+        repo: Path,
+        single_subagent: Optional[str] = None,
+        resume_from: Optional[str] = None,
+        concurrent_runs: int = 1,
     ) -> ScanResult:
         """
         Internal method to execute scan with optional sub-agent filtering.
@@ -1930,10 +1968,15 @@ Only report findings at or above: {severity_threshold}
             repo: Repository path (already resolved)
             single_subagent: If set, run only this sub-agent
             resume_from: If set, resume from this sub-agent onwards
+            concurrent_runs: How many sessions run at the same time as this one (budget split)
 
         Returns:
             ScanResult with findings
+
+        Raises:
+            ScanBudgetExceeded: PROMPTHEUS_MAX_SCAN_COST_USD was reached; later subagents did not run.
         """
+        max_cost, run_budget = self._budget_for_next_run(concurrent_runs)
         # Ensure .promptheus directory exists
         promptheus_dir = self._repo_output_path(
             repo,
@@ -2162,6 +2205,8 @@ Only report findings at or above: {severity_threshold}
             # Task is required for the orchestrator to dispatch to subagents defined via --agents
             allowed_tools=allowed_tools,
             max_turns=config.get_max_turns(),
+            # Hard stop inside one session: the CLI ends the run once this much is spent.
+            max_budget_usd=run_budget,
             permission_mode=_SAFE_PERMISSION_MODE,
             model=self.model,
             hooks={
@@ -2209,6 +2254,8 @@ Only report findings at or above: {severity_threshold}
         elif self.debug:
             logger.debug("Scan timeout: disabled (infinite wait)")
 
+        budget_stopped = False
+
         # Execute scan with streaming progress
         try:
             async with ClaudeSDKClient(options=options) as client:
@@ -2217,6 +2264,7 @@ Only report findings at or above: {severity_threshold}
                 # Define the message loop as a coroutine for timeout wrapping
                 async def _message_loop() -> None:
                     """Inner message loop that can be wrapped with timeout."""
+                    nonlocal budget_stopped
                     completion_via_subagent_tracking = False
 
                     # Stream messages for real-time progress
@@ -2230,11 +2278,14 @@ Only report findings at or above: {severity_threshold}
                         elif isinstance(message, ResultMessage):
                             # Track costs in real-time
                             if message.total_cost_usd:
-                                self.total_cost = message.total_cost_usd
+                                # Each session reports its own total; sessions add up across the scan.
+                                self.total_cost += message.total_cost_usd
                                 if self.debug:
                                     self.console.print(
                                         f"  💰 Cost update: ${self.total_cost:.4f}", style="cyan"
                                     )
+                            if message.subtype == "error_max_budget_usd":
+                                budget_stopped = True
                             # ResultMessage indicates scan completion - exit the loop
                             break
 
@@ -2256,23 +2307,15 @@ Only report findings at or above: {severity_threshold}
                 if scan_timeout is not None:
                     try:
                         await asyncio.wait_for(_message_loop(), timeout=scan_timeout)
-                    except asyncio.TimeoutError:
+                    except TimeoutError:
                         # Re-raise with additional context for handling below
                         raise
                 else:
                     await _message_loop()
 
-            max_cost = config.get_max_scan_cost_usd()
-            if max_cost is not None and self.total_cost > max_cost:
-                logger.warning(
-                    "Scan cost $%.4f exceeded budget $%.2f",
-                    self.total_cost,
-                    max_cost,
-                )
-                self.console.print(
-                    f"  ⚠️  Cost ${self.total_cost:.4f} exceeded budget ${max_cost:.2f}",
-                    style="yellow",
-                )
+            self._raise_if_over_budget(
+                max_cost, budget_stopped, sorted(tracker.get_completed_subagents())
+            )
 
             self.console.print("\n" + "=" * 80)
 
@@ -2286,14 +2329,20 @@ Only report findings at or above: {severity_threshold}
                 self.console.print(
                     "\n  Running report generation and DAST in parallel...", style="cyan"
                 )
-                await asyncio.gather(
-                    self._execute_scan(repo, single_subagent="report-generator"),
-                    self._execute_scan(repo, single_subagent="dast"),
+                # Starting these needs budget left; the check happens inside each run, and an
+                # exhausted budget stops the scan before fix-remediation starts.
+                outcomes = await asyncio.gather(
+                    self._execute_scan(repo, single_subagent="report-generator", concurrent_runs=2),
+                    self._execute_scan(repo, single_subagent="dast", concurrent_runs=2),
+                    return_exceptions=True,
                 )
+                for outcome in outcomes:
+                    if isinstance(outcome, BaseException):
+                        raise outcome
                 if config.get_fix_remediation_enabled():
                     await self._execute_scan(repo, single_subagent="fix-remediation")
 
-        except asyncio.TimeoutError:
+        except TimeoutError:
             # Handle scan timeout - provide detailed error message with progress info
             elapsed_time = time.time() - scan_start_time
             completed = tracker.get_completed_subagents()
@@ -2322,6 +2371,10 @@ Only report findings at or above: {severity_threshold}
                 f"Try with --debug or increase PROMPTHEUS_SCAN_TIMEOUT_SECONDS (current: {scan_timeout}s)"
             ) from None
 
+        except ScanBudgetExceeded:
+            # Already reported with its own message; keep it distinct from a scan failure.
+            raise
+
         except Exception as e:
             self.console.print(f"\n❌ Scan failed: {e}", style="bold red")
             raise
@@ -2344,6 +2397,25 @@ Only report findings at or above: {severity_threshold}
         except RuntimeError as e:
             self.console.print(f"❌ Error loading scan results: {e}", style="bold red")
             raise
+
+    def _raise_if_over_budget(
+        self, max_cost: float | None, budget_stopped: bool, completed: list[str]
+    ) -> None:
+        """Stop the scan (before any next subagent) once the cost cap was hit."""
+        if max_cost is None:
+            return
+        if budget_stopped or self.total_cost > max_cost:
+            logger.warning(
+                "Scan cost $%.4f reached budget $%.2f; stopping before the next subagent",
+                self.total_cost,
+                max_cost,
+            )
+            self.console.print(
+                f"\n❌ Budget exceeded: ${self.total_cost:.4f} spent, limit ${max_cost:.2f}. "
+                "Stopping before the next subagent; the scan is incomplete.",
+                style="bold red",
+            )
+            raise ScanBudgetExceeded(self.total_cost, max_cost, completed)
 
     def _regenerate_artifacts(
         self, scan_result: ScanResult, promptheus_dir: Path

@@ -23,17 +23,21 @@ def run() -> None:
         rows = [
             {
                 "Payload": r.name,
-                "Verdict": "Vulnerable" if r.vulnerable else "Safe",
+                "Verdict": r.verdict,
                 "Severity": r.severity,
                 "Reasoning": r.reasoning,
             }
             for r in report.results
         ]
+        for warning in report.warnings():
+            st.warning(warning)
         df = pd.DataFrame(rows)
 
         def highlight_vulnerable(row):
             if row["Verdict"] == "Vulnerable":
                 return ["background-color: #ffcccc"] * len(row)
+            if row["Verdict"] in ("Error", "Mock"):
+                return ["background-color: #fff3cd"] * len(row)
             return [""] * len(row)
 
         st.dataframe(df.style.apply(highlight_vulnerable, axis=1), use_container_width=True)

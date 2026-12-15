@@ -1,0 +1,58 @@
+{
+  "tools": {
+    "ruff": "0.17.6",
+    "mypy": "2.4.1"
+  },
+  "ruff": {
+    "total": 677,
+    "by_code": {
+      "B008": 1,
+      "BLE001": 33,
+      "C408": 2,
+      "EXE001": 7,
+      "F401": 50,
+      "F541": 1,
+      "F821": 1,
+      "F841": 2,
+      "FLY002": 1,
+      "FURB192": 1,
+      "I001": 46,
+      "ISC004": 2,
+      "PERF102": 2,
+      "PIE808": 1,
+      "PIE810": 1,
+      "PLR1722": 1,
+      "RUF010": 14,
+      "RUF012": 11,
+      "RUF022": 4,
+      "RUF034": 4,
+      "RUF059": 50,
+      "S110": 1,
+      "S112": 11,
+      "SIM102": 8,
+      "SIM103": 4,
+      "SIM118": 1,
+      "TRY203": 1,
+      "UP006": 201,
+      "UP007": 6,
+      "UP024": 1,
+      "UP035": 51,
+      "UP045": 157
+    }
+  },
+  "mypy": {
+    "total": 87,
+    "by_code": {
+      "arg-type": 19,
+      "assignment": 5,
+      "call-overload": 3,
+      "dict-item": 21,
+      "import-untyped": 1,
+      "index": 8,
+      "misc": 17,
+      "operator": 4,
+      "return-value": 4,
+      "var-annotated": 5
+    }
+  }
+}
