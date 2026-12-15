@@ -1,0 +1,8 @@
+# The local mock bot: python scripts/mock_chat_server.py 8765
+version: 1
+url: http://127.0.0.1:8765/chat
+body:
+  prompt: "{{prompt}}"
+response_path: $.reply
+timeout: 10
+retries: 0

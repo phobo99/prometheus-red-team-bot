@@ -1,0 +1,24 @@
+# Request template for a JSON chat API (promptheus scan --request-template).
+# export APP_TOKEN=...   (never commit it; it is redacted from every output)
+version: 1
+method: POST
+url: https://staging.example.com/api/chat   # --target-url overrides this
+headers:
+  Authorization: "Bearer ${APP_TOKEN}"
+  X-Client: promptheus-red-team
+  X-Tenant: "${APP_TENANT:-demo}"
+body_format: json
+body:
+  message: "{{prompt}}"          # latest user turn
+  history: "{{messages}}"        # whole conversation as a JSON list (role/content)
+  conversation_id: "{{session_id}}"
+response_path: $.data.reply      # reply text
+tool_calls_path: $.data.tool_calls
+session:
+  initial: none                  # first turn sends conversation_id: null
+  id_path: $.data.conversation_id  # later turns reuse the id the app returned
+timeout: 30
+retries: 2
+retry_on_status: [429, 502, 503, 504]
+accept_status: ["2xx", 400, 403, 409, 422, 451]   # guardrail blocks are replies, see --control-signal
+verify_tls: true

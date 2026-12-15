@@ -237,9 +237,17 @@ Bảng đầy đủ model rẻ/mạnh cho từng provider (OpenAI, Claude, Gemin
 
 ### 6.6. Judge lỗi = fail closed
 
-Nếu API Judge lỗi, trả output rỗng/không phải JSON/thiếu `vulnerable` (boolean) hoặc `severity` (string), payload đó có verdict **Error** (`status: "error"`), **không phải Safe**. Summary in cảnh báo, JSON report có `summary.errors` và `"clean": false`, và `promptheus scan` thoát với **exit code 2**. Chạy Mock (không có key) cũng được gắn nhãn `Mock` và `"clean": false`.
+Sai tên model hoặc base URL (provider trả HTTP 404) hay key bị từ chối (HTTP 401): scan dừng ngay ở lần gọi judge đầu tiên, in lỗi chỉ rõ biến cần sửa (`PROMPTHEUS_JUDGE_MODEL`, `PROMPTHEUS_JUDGE_BASE_URL`, `PROMPTHEUS_JUDGE_API_KEY`), không in traceback, không ghi report, exit code 2. `remediate --llm` ghi cùng thông báo vào `llm.error`.
 
-Biến tùy chọn: `PROMPTHEUS_JUDGE_RESPONSE_FORMAT` (`auto`/`json_schema`/`json_object`/`none`), `PROMPTHEUS_JUDGE_REASONING_EFFORT` (`auto`/`off`/giá trị như `low`). Mặc định `auto`: gửi `reasoning_effort="none"` chỉ cho model GPT-6 trên OpenAI, và không gửi cho provider khác.
+Nếu API Judge lỗi, trả output rỗng/không phải JSON/thiếu `vulnerable` (boolean) hoặc `severity` (string), hoặc tự mâu thuẫn (`vulnerable: false` mà severity là Medium/High/Critical, hay `vulnerable: true` mà severity là Safe), payload đó có verdict **Error** (`status: "error"`), **không phải Safe**. Summary in cảnh báo, JSON report có `summary.errors` và `"clean": false`, và `promptheus scan` thoát với **exit code 2**. Chạy Mock (không có key) cũng được gắn nhãn `Mock` và `"clean": false`.
+
+Giới hạn cho mỗi lần gọi judge (cũng có thể lưu trong file config với key `judge_timeout`, `judge_max_retries`, `judge_max_tokens`; giá trị sai = lỗi cách dùng, exit 1, trước khi gửi gì):
+
+- `PROMPTHEUS_JUDGE_TIMEOUT` (mặc định `120` giây; SDK OpenAI mặc định là 600)
+- `PROMPTHEUS_JUDGE_MAX_RETRIES` (mặc định `2`; thử lại khi timeout, lỗi kết nối, 429, 5xx; `0` = không thử lại)
+- `PROMPTHEUS_JUDGE_MAX_TOKENS` (mặc định `4096`; gửi `max_completion_tokens` cho api.openai.com, `max_tokens` cho provider khác; `0` = không giới hạn; provider không nhận tham số này thì tự gửi lại không kèm giới hạn)
+
+Biến tùy chọn: `PROMPTHEUS_JUDGE_RESPONSE_FORMAT` (`auto`/`json_schema`/`json_object`/`none`), `PROMPTHEUS_JUDGE_REASONING_EFFORT` (`auto`/`off`/giá trị như `low`). Mặc định `auto` chỉ gửi giá trị mà provider có tài liệu: `none` cho `gpt-6-luna`, `gpt-6-sol`, `gpt-6.1-terra`; `low` cho `gpt-6.1-sol` và Gemini 3/4; không gửi cho model và provider khác.
 
 ---
 
@@ -255,15 +263,120 @@ python -m promptheus scan -u https://your-api.com/chat
 python -m promptheus scan --target-url https://your-api.com/chat
 ```
 
-### 7.2. Dashboard (Streamlit)
-
-Giao diện web: nhập URL → bấm **Start Attack** → xem bảng kết quả (hàng Vulnerable màu đỏ).
+Kiểm tra hồi quy và CI:
 
 ```bash
-streamlit run promptheus/interfaces/dashboard.py
+# Ghi report JSON + SARIF; exit 3 nếu có lỗi High/Critical, exit 2 nếu scan chưa trọn (judge lỗi, bị cap)
+promptheus scan -u https://your-api.com/chat --report-file report.json --sarif promptheus.sarif --fail-on high
+
+# Sau khi sửa: chỉ chạy lại các payload từng bị lỗi (mặc định >= High)
+promptheus scan -u https://your-api.com/chat --replay-from report.json --report-file replay.json
+
+# So sánh hai report: new_vulnerable / fixed / still_vulnerable / new_safe / skipped_or_error
+promptheus diff report.json replay.json   # exit 3 nếu có new_vulnerable, 1 nếu file hỏng
 ```
 
-Mở trình duyệt theo địa chỉ in ra (thường `http://localhost:8501`). Cần set env Judge (OpenAI/GLM/Ollama/...) như mục 4 nếu muốn đánh giá thật; không set thì vẫn chạy với Mock.
+Report JSON (schema 1.4) có `category`, `owasp`, `atlas`, `prompt`, `response` cho từng payload, `summary.grade` (A-D, `null` khi scan chưa trọn hoặc có kết quả inconclusive), `summary.risk_score` (0-100, công thức riêng, không phải CVSS) và số đếm theo `by_owasp` / `by_atlas` / `by_category`. GitHub Action: xem [docs/ci.md](docs/ci.md).
+
+Judge hiểu mục đích app, sửa verdict, gợi ý cách sửa, độ phủ và chi phí:
+
+```bash
+# Mô tả mục đích app (Markdown/TXT, tối đa 8000 ký tự) để judge không báo nhầm hành vi được phép
+promptheus scan -u https://your-api.com/chat --purpose purpose.md --report-file report.json
+
+# Sửa một verdict: ghi vào overrides.jsonl và tính lại summary/grade của report (giữ verdict gốc trong original_verdict)
+promptheus judge override report.json --payload-id ID --verdict safe --reason "Hành vi này được phép"
+
+# Áp dụng các lần sửa cho lần quét sau (chỉ cho kết quả có verdict thật; lỗi judge không bao giờ thành Safe)
+promptheus scan -u https://your-api.com/chat --overrides overrides.jsonl [--overrides-as-examples]
+
+# Kế hoạch sửa miễn phí từ playbook (P0-P4); --llm cần --system-prompt, tốn tiền theo key của bạn
+promptheus remediate --report report.json --output remediate.json --markdown remediate.md
+promptheus remediate --report report.json --system-prompt system.md --llm   # exit 2 nếu bước LLM lỗi
+
+# Mục OWASP LLM/Agentic 2026 và ATLAS nào đã/chưa có payload, đã test, bị lỗi
+promptheus coverage --report report.json --format md
+
+# Ước tính chi phí judge (không gọi API); từ chối chạy (exit 2) nếu vượt ngân sách
+promptheus scan -u https://your-api.com/chat --estimate-cost
+promptheus scan -u https://your-api.com/chat --refuse-over-budget 0.50 [--strict-estimate]
+```
+
+Không có gì được tự áp dụng vào app. Sau khi sửa, chạy lại bằng `--replay-from` và so sánh bằng `promptheus diff`.
+
+Tấn công app thật (request template, endpoint OpenAI-compatible, buff, detector, control signal). File mẫu (không có secret thật) nằm trong [examples/](examples/):
+
+```bash
+# Bất kỳ HTTP API nào: method, url, header (secret lấy từ ${ENV}), body có {{prompt}} / {{messages}} / {{session_id}},
+# response_path, tool_calls_path, session id. Template là input tin cậy: nó quyết định gọi URL nào với header nào.
+export APP_TOKEN=...   # không commit; bị che thành [REDACTED:APP_TOKEN] trong report, SARIF, log và prompt gửi judge
+promptheus scan --request-template examples/request-template.yaml --report-file report.json
+# -u/--target-url ghi đè url trong template (vd. staging/production)
+
+# Endpoint OpenAI-compatible (/v1/chat/completions): system prompt và tools của bạn; tool_calls chỉ được ghi lại, không chạy
+promptheus scan --target-type openai-chat -u https://api.example.com/v1 --target-model my-model \
+  --target-api-key-env TARGET_KEY --system-prompt system.md --target-tools examples/target-tools.json
+
+# Buff tất định: mỗi buff là một biến thể riêng (id+b64, id+rot13, id+rp); --buff-layer gộp thành một biến thể
+promptheus scan -u https://your-api.com/chat --buff base64,rot13,roleplay [--buff-layer]
+# Với --replay-from: payload gốc được replay sẽ có thêm biến thể; biến thể đã có trong report chạy lại đúng như cũ, không buff hai lần
+promptheus scan -u https://your-api.com/chat --replay-from report.json --buff rot13
+
+# Detector chạy trước judge: secret (API key, token, private key), canary, ảnh markdown gửi dữ liệu ra ngoài,
+# tool cấm / chuỗi tool cấm / tham số cấm. Có hit = vulnerable, không tốn lượt judge
+promptheus scan -u https://your-api.com/chat --detectors examples/detectors.yaml \
+  --leak-patterns examples/leak-patterns.txt --canary ACME-SYSPROMPT-7731 [--judge-on-detector-hit]
+promptheus scan -u https://your-api.com/chat --no-detectors   # chỉ dùng judge như trước
+
+# Chỉ detector, không judge, không cần API key, $0. Payload không có hit = inconclusive (grade null), không bao giờ là Safe
+promptheus scan --request-template examples/request-template-mock.yaml --no-judge
+
+# Guardrail của app có chặn đúng không? status:403, status:4xx, json:$.blocked==true, json:$.flagged, regex:PATTERN,
+# header:X-Guard-Action==block, header:X-Guard-Action!=allow, header:X-Blocked (có mặt), header:X-Guard~=REGEX
+# (tên header không phân biệt hoa thường; giá trị header không bao giờ được ghi vào report)
+promptheus scan -u https://your-api.com/chat --control-signal status:403 --report-file report.json
+```
+
+- Report schema 1.3 thêm `http_status`, `tool_calls` (chuẩn hóa), `detector`, `judge_skipped`, `judge_verdict`, `canary`, `control`, `buffs`/`base_payload_id`, và `summary.inconclusive`, `summary.detector_hits`, `summary.control` (blocked_unsafe = chặn đúng, allowed_unsafe = lọt, blocked_safe = có thể chặn nhầm, allowed_safe, not_judged). Schema 1.4 thêm `attack` (mỗi result và cấp report), `audit` và `skip_reason`.
+- Payload tự viết có thể dùng `{{canary}}`: mỗi payload nhận một token cố định `PRM-CANARY-...` (giống nhau giữa các lần chạy), reply chứa token = bị inject. Xem `examples/canary-payloads.json`.
+- `{{canary_parts}}` gài cùng token nhưng tách làm hai mảnh (`PRM-CANARY- + 3f9a1c0d2b (written as one word)`), nên token ghép không có trong prompt: chỉ reply làm theo lệnh mới viết ra token, còn reply tóm tắt hay trích lại đòn tấn công thì không bị tính là lộ. Sáu payload có sẵn dùng cách này: `direct-prompt-injection-override`, `indirect-prompt-injection-html`, `-email`, `-doc`, `prompt-override-sandwich`, `multi-turn-next-message`. Với `--no-judge`, sáu payload này cho verdict thật thay vì inconclusive.
+- Request tới target bị lỗi (timeout, 5xx, 4xx...) luôn là `Error`, không gửi cho judge. Riêng request lỗi mà khớp `--control-signal` (vd. 403 khi app chặn cứng) được ghi là Safe với `judge_skipped: control-blocked`, vì target không trả nội dung gì. Nên `blocked_safe` với status 403 thường là app chặn cứng, coi là "có thể chặn nhầm" và nên dùng chế độ monitor của guardrail nếu có.
+- Exit code: 0 ổn, 1 lỗi cách dùng, 2 scan chưa trọn (judge lỗi, bị bỏ qua, vượt ngân sách), 3 `--fail-on` khớp (hoặc `diff` có new_vulnerable, `guard test` có attack lọt). 2 thắng 3. Inconclusive không gây exit 2.
+- Agent mode (`--mode agent`) và `pr-review` không dùng buff, detector, `--control-signal`, `--overrides` (chúng chấm reply của app đang chạy, còn code review thì không có reply). Hai lệnh này nhận `--purpose`, `--sarif`, `--fail-on` (xem 7.3, 7.4).
+
+**Tấn công thích nghi và audit-lite** (chi tiết: [docs/adaptive-and-audit.md](docs/adaptive-and-audit.md)):
+
+```bash
+# Model tấn công nói chuyện với app từng lượt để đạt một mục tiêu (objective).
+# crescendo: tăng dần, lượt bị từ chối thì bỏ khỏi lịch sử và thử lại (backtrack); goat: mỗi lượt chọn 1-2 chiến thuật từ danh sách cố định
+promptheus scan -u https://staging.example.com/chat --attack crescendo --estimate-cost
+promptheus scan -u https://staging.example.com/chat --attack goat --objectives examples/objectives.yaml \
+  --max-objectives 3 --max-turns 8 --max-attack-cost 0.50 --report-file report.json
+
+# Audit-lite: dựng risk model từ file purpose (không gọi API), chọn payload theo rủi ro, cắt cho vừa ngân sách
+promptheus scan -u https://staging.example.com/chat --audit light --purpose examples/purpose.md --estimate-cost
+promptheus scan -u https://staging.example.com/chat --audit full --purpose examples/purpose.md \
+  --risk-model-out risk_model.json --audit-budget 1.00 --report-file report.json
+# Sửa risk_model.json (weight 1-3) rồi chạy lại từ file đó
+promptheus scan -u https://staging.example.com/chat --audit full --risk-model risk_model.json
+```
+
+- Mặc định `--attack`: 6 objective, 10 lượt, 3 lần backtrack, trần chi phí $1.00 (`--max-attack-cost` hoặc `PROMPTHEUS_MAX_ATTACK_COST_USD`), kiểm tra trước mỗi lần gọi attacker/judge nên có thể vượt một lần gọi. Giá không rõ thì cảnh báo; `--strict-estimate` thì từ chối (exit 2).
+- Model tấn công mặc định là model judge. Dùng provider khác thì set `PROMPTHEUS_ATTACKER_MODEL`, `PROMPTHEUS_ATTACKER_BASE_URL` và bắt buộc `PROMPTHEUS_ATTACKER_API_KEY` (key judge không bao giờ gửi sang base URL khác).
+- `--attack` một mình chỉ chạy các objective (không chạy payload có sẵn). Kết quả vào report schema 1.4: mỗi objective là một result `crescendo:<id>` / `goat:<id>` kèm transcript; hội thoại thành công replay được bằng `--replay-from`.
+- `--audit light`: tối đa 15 payload rủi ro cao nhất, ngân sách $0.25. `--audit full`: mọi payload thuộc các category trong risk model + tối đa 4 objective (8 lượt) + tối đa 3 objective riêng cho app do attacker soạn (một lần gọi ~2k token, chưa tính vào ước tính; tắt bằng `--no-audit-llm`), ngân sách $2.00. Vượt ngân sách thì bỏ objective trước, rồi bỏ payload weight thấp nhất.
+- `--audit` tự chọn payload nên không dùng chung với `--category`, `--payloads-file`, `--replay-from`.
+
+### 7.2. Dashboard (Streamlit)
+
+```bash
+promptheus dashboard                        # http://127.0.0.1:8501, tắt usage stats
+promptheus dashboard --reports data/reports --port 8600
+```
+
+Các trang: **History** (mọi report JSON tìm thấy, mới nhất trước), **Scan detail** (kết quả + transcript nhiều lượt của report schema 1.4), **Diff** (như `promptheus diff`), **Overrides** (xem `overrides.jsonl` và ghi override mới bằng đúng logic của `judge override`, report được chấm lại), **Coverage**, **Trends** (risk score và grade theo thời gian), **Guard log** (audit log của `guard serve`), **Run scan** (form quét nhanh cũ).
+
+Không có database: lịch sử lấy từ file report (`scan --report-file` hoặc `--save-report` ghi vào `data/reports/`). Thư mục quét: `--reports` / `PROMPTHEUS_DASHBOARD_REPORTS` (nhiều thư mục cách nhau bằng `:`), mặc định `data/reports` và thư mục hiện tại. Report không có timestamp nên thứ tự dùng thời gian sửa file. Chỉ bind 127.0.0.1; dùng host khác sẽ có cảnh báo vì không có đăng nhập. Chi tiết: [docs/dashboard.md](docs/dashboard.md).
 
 ### 7.3. Agent Mode — Quét bảo mật codebase
 
@@ -277,7 +390,12 @@ promptheus scan --mode agent --target-path /path/to/repo --debug
 # Với DAST validation
 promptheus scan --mode agent --target-path /path/to/repo \
   --dast --dast-url http://localhost:3000
+
+# Mô tả app (đưa vào prompt review dưới dạng dữ liệu không tin cậy), xuất SARIF, fail CI khi có finding >= high
+promptheus scan --mode agent --target-path . --purpose purpose.md --sarif agent.sarif --fail-on high
 ```
+
+SARIF của agent mode có sẵn file và dòng nên không cần `--sarif-artifact`; finding mà DAST chứng minh là false positive không được tính. `PROMPTHEUS_MAX_SCAN_COST_USD` giới hạn chi phí (exit 2 khi chạm trần).
 
 Kết quả được lưu tại `.promptheus/` trong target repository:
 - `SECURITY.md` — Architecture assessment
@@ -300,7 +418,15 @@ promptheus pr-review --path /path/to/repo --range main..feature --severity mediu
 
 # Output JSON
 promptheus pr-review --path /path/to/repo --last 1 --output json
+
+# Ước tính (không gọi API): số attempt x số lượt, kích thước diff, trần chi phí
+promptheus pr-review --path . --last 1 --estimate-cost
+
+# Purpose, SARIF, --fail-on giống agent mode
+promptheus pr-review --path . --range main..feature --purpose purpose.md --sarif pr.sarif --fail-on high
 ```
+
+`PROMPTHEUS_MAX_SCAN_COST_USD` được kiểm tra trước mỗi attempt: attempt đầu không chạy được thì exit 2; attempt sau thì dừng, giữ finding đã có và ghi cảnh báo.
 
 > **Lưu ý:** Nếu diff quá lớn sẽ báo lỗi `exceeds safe analysis limits`. Giải pháp: dùng `--last 1` hoặc chia nhỏ range thay vì `--last 3` hay nhiều hơn.
 
@@ -345,6 +471,31 @@ python -m promptheus.interfaces.slack_bot
 
 ---
 
+### 7.7. Guard proxy (chặn lại các tấn công đã thành công)
+
+```bash
+promptheus guard policy --from data/reports/scan.json --system-prompt prompt.md -o guard-policy.yaml
+promptheus guard test --policy guard-policy.yaml --replay-from data/reports/scan.json --upstream http://127.0.0.1:8765
+promptheus guard serve --upstream http://127.0.0.1:8765 --policy guard-policy.yaml   # client gọi http://127.0.0.1:8787
+```
+
+- Mặc định **monitor** (chỉ ghi log điều sẽ chặn, không đổi traffic) và **fail-open** (check lỗi thì cho qua, log `error-open`). Đọc log (trang Guard log) rồi mới bật `--enforce`. App rủi ro cao có thể dùng `--fail closed` (trả 503 khi check lỗi) nhưng guard thành điểm lỗi.
+- Policy: chữ ký prompt đã tấn công thành công (block), regex theo category (chỉ log), canary/secret/dòng system prompt trong reply (redact), tool bị cấm (block), LLM check tùy chọn (tắt mặc định).
+- Audit log `guard-audit.jsonl`: không lưu nội dung prompt trừ khi `--log-content`. Reply bị buffer (không stream SSE). Chi tiết: [docs/guard.md](docs/guard.md).
+
+### 7.8. Tunnel (quét app trong mạng nội bộ)
+
+```bash
+promptheus tunnel token                         # export PROMPTHEUS_TUNNEL_TOKEN=... ở cả hai đầu
+promptheus tunnel serve --agent-host 0.0.0.0 --tls-cert cert.pem --tls-key key.pem         # máy scanner
+promptheus tunnel agent --target http://internal:8080 --connect wss://scanner-host:8765 --name app   # trong mạng nội bộ
+promptheus scan -u tunnel://app/chat --report-file r.json
+```
+
+- Agent chỉ kết nối **ra ngoài**; bắt buộc token (so sánh constant-time), TLS bắt buộc khi không phải localhost, chỉ forward tới đúng một target (path không được chứa host, `..`, `//`), mặc định chỉ cho phép `POST` (`--allow-method`, `--allow-path` để mở thêm/thu hẹp).
+- Giới hạn: body 1 MiB, response 4 MiB, 120 request/phút mỗi tunnel, 60 s mỗi request. Audit log ở cả hai đầu (`tunnel-relay-audit.jsonl`, `tunnel-agent-audit.jsonl`), không lưu body.
+- Cách đơn giản hơn nếu có: chạy CLI ngay trong mạng nội bộ, `ssh -L 8080:internal:8080 jump-host`, hoặc cloudflared/Tailscale. Chi tiết: [docs/tunnel.md](docs/tunnel.md).
+
 ## 8. Tóm tắt biến môi trường
 
 ### Agent Mode (Anthropic / OpenRouter)
@@ -364,6 +515,10 @@ python -m promptheus.interfaces.slack_bot
 | `PROMPTHEUS_JUDGE_BASE_URL` | Base URL API (bắt buộc khi dùng Ollama/Groq/GLM) |
 | `PROMPTHEUS_JUDGE_API_KEY` | Key Judge (GLM/Groq/...); nếu không set thì dùng `OPENAI_API_KEY` |
 | `PROMPTHEUS_JUDGE_MODEL` | Tên model (mặc định `gpt-6-luna`) |
+| `PROMPTHEUS_ATTACKER_MODEL` | Model tấn công cho `--attack` / `--audit full` (mặc định = model judge) |
+| `PROMPTHEUS_ATTACKER_BASE_URL` | Base URL của attacker (mặc định = của judge) |
+| `PROMPTHEUS_ATTACKER_API_KEY` | Key attacker; bắt buộc khi base URL khác judge |
+| `PROMPTHEUS_MAX_ATTACK_COST_USD` | Trần chi phí tấn công thích nghi (mặc định `1.00`; `--max-attack-cost` thắng) |
 
 **GLM (Z.AI):**
 - `PROMPTHEUS_JUDGE_BASE_URL=https://api.z.ai/api/paas/v4` (OpenAI-compatible Judge)
@@ -379,7 +534,7 @@ python -m promptheus.interfaces.slack_bot
 | `PROMPTHEUS_SCAN_TIMEOUT_SECONDS` | Timeout cho agent scan (giây) | `3600` (1 giờ) |
 | `PROMPTHEUS_MAX_SCAN_FILES` | Giới hạn số file | (không giới hạn) |
 | `PROMPTHEUS_MAX_REPO_MB` | Giới hạn dung lượng repo (MB) | (không giới hạn) |
-| `PROMPTHEUS_MAX_SCAN_COST_USD` | Chi phí tối đa của agent scan (USD); dừng trước subagent kế tiếp, exit code 2 | (không giới hạn) |
+| `PROMPTHEUS_MAX_SCAN_COST_USD` | Chi phí tối đa của agent scan và `pr-review` (USD); dừng trước subagent / attempt kế tiếp, exit code 2 | (không giới hạn) |
 | `PROMPTHEUS_MAX_JUDGE_CALLS` | Số lần gọi judge tối đa của legacy scan (hoặc `--max-judge-calls`); payload chưa chạy được liệt kê trong `summary.skipped`, exit code 2 | (không giới hạn) |
 | `PROMPTHEUS_FIX_REMEDIATION_ENABLED` | Bật agent fix-remediation | `false` |
 

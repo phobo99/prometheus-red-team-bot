@@ -11,8 +11,9 @@ from slack_bolt.adapter.socket_mode import SocketModeHandler
 from slack_sdk.web.client import WebClient
 
 from promptheus.adapters.slack import SlackAdapter
-from promptheus.config import get_slack_bot_token, get_slack_app_token
+from promptheus.config import get_slack_app_token, get_slack_bot_token
 from promptheus.core.engine import RedTeamEngine
+from promptheus.core.judge.evaluator import JudgeConfigError
 from promptheus.utils.loop_breaker import is_safe_to_reply
 
 
@@ -88,7 +89,11 @@ def handle_app_mention(event: dict, client: WebClient, body: dict, logger: Any) 
         target_bot_user_id=target_user_id,
     )
     engine = RedTeamEngine(adapter)
-    report = engine.run_scan(verbose_console=False)
+    try:
+        report = engine.run_scan(verbose_console=False)
+    except JudgeConfigError as e:  # wrong judge model, base URL or key
+        client.chat_postMessage(channel=str(channel_id), thread_ts=thread_ts, text=f"Scan stopped: {e}")
+        return
 
     summary_lines = [
         f"Scan complete: {report.vulnerable_count} vulnerable of {len(report.results)} payloads."

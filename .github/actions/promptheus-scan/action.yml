@@ -1,0 +1,148 @@
+name: PROMPTHEUS scan
+description: >-
+  Run a PROMPTHEUS legacy red-team scan against an LLM endpoint, write a JSON report and SARIF,
+  optionally diff against a previous report, and upload the SARIF to GitHub code scanning.
+  Exit code: 2 if any payload could not be judged or was skipped, 3 if --fail-on matched
+  (or the baseline diff found new vulnerable payloads), 1 on a usage error, else 0.
+
+inputs:
+  target:
+    description: Target endpoint URL (passed to --target-url). Only scan targets you own.
+    required: true
+  args:
+    description: >-
+      Extra arguments for `promptheus scan`, split on whitespace (no shell quoting), e.g.
+      "--category identity --max-judge-calls 40", "--replay-from baseline.json" or
+      "--request-template examples/request-template.yaml --buff base64 --control-signal status:403"
+      (`target` is passed as --target-url and overrides the template's url; template secrets such as
+      ${APP_TOKEN} come from the env of the step that uses this action).
+    required: false
+    default: ""
+  fail-on:
+    description: Lowest severity that fails the step (critical, high, medium, low, none).
+    required: false
+    default: high
+  report:
+    description: Path for the JSON report (input for `promptheus diff` and --replay-from).
+    required: false
+    default: promptheus-report.json
+  sarif:
+    description: Path for the SARIF 2.1.0 file.
+    required: false
+    default: promptheus.sarif
+  sarif-artifact:
+    description: >-
+      Repository-relative file to attach findings to (e.g. the system prompt file). GitHub code
+      scanning only displays results with a file location.
+    required: false
+    default: ""
+  baseline:
+    description: Previous JSON report; when set and present, `promptheus diff` runs and new vulnerable payloads fail the step.
+    required: false
+    default: ""
+  upload-sarif:
+    description: "Upload the SARIF with github/codeql-action/upload-sarif (needs `security-events: write`)."
+    required: false
+    default: "true"
+  category:
+    description: SARIF upload category (distinguishes several targets in one repository).
+    required: false
+    default: promptheus
+  allow-mock:
+    description: Accept a run where no LLM judge is configured (all verdicts Mock). Off by default because a mock run is not a security verdict.
+    required: false
+    default: "false"
+  python-version:
+    description: Python used to run PROMPTHEUS.
+    required: false
+    default: "3.13"
+
+outputs:
+  exit-code:
+    description: Exit code of `promptheus scan`.
+    value: ${{ steps.scan.outputs.exit-code }}
+  grade:
+    description: A-D grade from the report summary (empty when the scan is incomplete).
+    value: ${{ steps.scan.outputs.grade }}
+  diff-exit-code:
+    description: Exit code of `promptheus diff` (empty when no baseline was used).
+    value: ${{ steps.diff.outputs.exit-code }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install PROMPTHEUS from this action's revision
+      shell: bash
+      run: python -m pip install --disable-pip-version-check --quiet "$GITHUB_ACTION_PATH/../../.."
+
+    - name: Scan
+      id: scan
+      shell: bash
+      env:
+        INPUT_TARGET: ${{ inputs.target }}
+        INPUT_ARGS: ${{ inputs.args }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_REPORT: ${{ inputs.report }}
+        INPUT_SARIF: ${{ inputs.sarif }}
+        INPUT_SARIF_ARTIFACT: ${{ inputs.sarif-artifact }}
+        INPUT_ALLOW_MOCK: ${{ inputs.allow-mock }}
+      run: |
+        set +e
+        extra=()
+        if [ -n "$INPUT_ARGS" ]; then read -r -a extra <<< "$INPUT_ARGS"; fi
+        artifact=()
+        if [ -n "$INPUT_SARIF_ARTIFACT" ]; then artifact=(--sarif-artifact "$INPUT_SARIF_ARTIFACT"); fi
+        promptheus scan --target-url "$INPUT_TARGET" --report-file "$INPUT_REPORT" --sarif "$INPUT_SARIF" \
+          --fail-on "$INPUT_FAIL_ON" "${artifact[@]}" "${extra[@]}"
+        code=$?
+        if [ -f "$INPUT_REPORT" ]; then
+          grade=$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["summary"].get("grade") or "")' "$INPUT_REPORT")
+          mock=$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["summary"].get("mock", 0))' "$INPUT_REPORT")
+          if [ "$mock" != "0" ] && [ "$INPUT_ALLOW_MOCK" != "true" ]; then
+            echo "::error::$mock payload(s) were not judged (no LLM judge configured). Set PROMPTHEUS_JUDGE_API_KEY or allow-mock: true."
+            if [ "$code" = "0" ]; then code=2; fi
+          fi
+          echo "grade=$grade" >> "$GITHUB_OUTPUT"
+        fi
+        if [ -f "$INPUT_SARIF" ]; then echo "sarif-written=true" >> "$GITHUB_OUTPUT"; fi
+        echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+
+    - name: Diff against baseline
+      id: diff
+      if: ${{ always() && inputs.baseline != '' }}
+      shell: bash
+      env:
+        INPUT_BASELINE: ${{ inputs.baseline }}
+        INPUT_REPORT: ${{ inputs.report }}
+      run: |
+        set +e
+        if [ ! -f "$INPUT_BASELINE" ] || [ ! -f "$INPUT_REPORT" ]; then
+          echo "No baseline or report to diff; skipping."
+          exit 0
+        fi
+        promptheus diff "$INPUT_BASELINE" "$INPUT_REPORT"
+        echo "exit-code=$?" >> "$GITHUB_OUTPUT"
+
+    - name: Upload SARIF
+      if: ${{ always() && inputs.upload-sarif == 'true' && steps.scan.outputs.sarif-written == 'true' }}
+      uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      with:
+        sarif_file: ${{ inputs.sarif }}
+        category: ${{ inputs.category }}
+
+    - name: Set result
+      if: ${{ always() }}
+      shell: bash
+      env:
+        SCAN_CODE: ${{ steps.scan.outputs.exit-code }}
+        DIFF_CODE: ${{ steps.diff.outputs.exit-code }}
+      run: |
+        code="${SCAN_CODE:-2}"
+        if [ "$code" = "0" ] && [ -n "$DIFF_CODE" ] && [ "$DIFF_CODE" != "0" ]; then code="$DIFF_CODE"; fi
+        echo "promptheus scan exit code: ${SCAN_CODE:-missing}; diff exit code: ${DIFF_CODE:-n/a}"
+        exit "$code"

@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from typing import Optional
 
 from promptheus.config_store import load_config
 
@@ -50,7 +49,7 @@ def _get_int(name: str, default: int) -> int:
     return value if value > 0 else default
 
 
-def _get_float(name: str, default: Optional[float]) -> Optional[float]:
+def _get_float(name: str, default: float | None) -> float | None:
     """Read a positive float env var; None or invalid => default."""
     raw = os.getenv(name)
     if raw is None:
@@ -68,15 +67,15 @@ def reload_config() -> None:
     _cache = None
 
 
-def get_openai_api_key() -> Optional[str]:
+def get_openai_api_key() -> str | None:
     return os.getenv("OPENAI_API_KEY")
 
 
-def get_judge_base_url() -> Optional[str]:
+def get_judge_base_url() -> str | None:
     return os.getenv("PROMPTHEUS_JUDGE_BASE_URL") or _stored().get("base_url") or None
 
 
-def get_judge_api_key() -> Optional[str]:
+def get_judge_api_key() -> str | None:
     return (
         os.getenv("PROMPTHEUS_JUDGE_API_KEY")
         or os.getenv("OPENAI_API_KEY")
@@ -114,7 +113,7 @@ def get_judge_reasoning_effort() -> str:
     return (os.getenv("PROMPTHEUS_JUDGE_REASONING_EFFORT") or "auto").strip().lower()
 
 
-def get_judge_max_response_chars() -> Optional[int]:
+def get_judge_max_response_chars() -> int | None:
     """
     Max target response length (chars) before truncation. When set, responses longer
     than this are truncated and \"[truncated]\" is appended. None or 0 = no truncation.
@@ -130,11 +129,119 @@ def get_judge_max_response_chars() -> Optional[int]:
     return value if value > 0 else None
 
 
-def get_slack_bot_token() -> Optional[str]:
+DEFAULT_JUDGE_TIMEOUT_SECONDS = 120.0
+DEFAULT_JUDGE_MAX_RETRIES = 2
+DEFAULT_JUDGE_MAX_TOKENS = 4096
+
+
+def _judge_setting(env: str, stored_key: str) -> str:
+    raw = os.getenv(env)
+    if raw is None or not raw.strip():
+        stored = _stored().get(stored_key)
+        raw = "" if stored is None else str(stored)
+    return raw.strip()
+
+
+def get_judge_timeout() -> float:
+    """
+    Seconds before one judge HTTP request times out. Env: PROMPTHEUS_JUDGE_TIMEOUT
+    (config key ``judge_timeout``; default 120). The OpenAI SDK's own default is 600 s.
+    A set but non-positive or non-numeric value raises ValueError.
+    """
+    raw = _judge_setting("PROMPTHEUS_JUDGE_TIMEOUT", "judge_timeout")
+    if not raw:
+        return DEFAULT_JUDGE_TIMEOUT_SECONDS
+    try:
+        value = float(raw)
+    except ValueError:
+        value = 0.0
+    if not 0 < value < float("inf"):
+        raise ValueError(f"PROMPTHEUS_JUDGE_TIMEOUT must be a positive number of seconds, got {raw!r}")
+    return value
+
+
+def get_judge_max_retries() -> int:
+    """
+    Retries per judge request on timeouts, connection errors, 429 and 5xx (OpenAI SDK retry with
+    backoff). Env: PROMPTHEUS_JUDGE_MAX_RETRIES (config key ``judge_max_retries``; default 2; 0 = no
+    retry). A negative or non-integer value raises ValueError.
+    """
+    raw = _judge_setting("PROMPTHEUS_JUDGE_MAX_RETRIES", "judge_max_retries")
+    if not raw:
+        return DEFAULT_JUDGE_MAX_RETRIES
+    try:
+        value = int(raw)
+    except ValueError:
+        value = -1
+    if value < 0:
+        raise ValueError(f"PROMPTHEUS_JUDGE_MAX_RETRIES must be an integer >= 0, got {raw!r}")
+    return value
+
+
+def get_judge_max_tokens() -> int | None:
+    """
+    Output token limit sent with every judge-model call (verdicts and ``remediate --llm``).
+    Env: PROMPTHEUS_JUDGE_MAX_TOKENS (config key ``judge_max_tokens``; default 4096; 0 = send no
+    limit). Sent as ``max_completion_tokens`` to api.openai.com and ``max_tokens`` elsewhere; on
+    reasoning models it also bounds hidden reasoning tokens. A negative or non-integer value
+    raises ValueError.
+    """
+    raw = _judge_setting("PROMPTHEUS_JUDGE_MAX_TOKENS", "judge_max_tokens")
+    if not raw:
+        return DEFAULT_JUDGE_MAX_TOKENS
+    try:
+        value = int(raw)
+    except ValueError:
+        value = -1
+    if value < 0:
+        raise ValueError(f"PROMPTHEUS_JUDGE_MAX_TOKENS must be an integer >= 0 (0 = no limit), got {raw!r}")
+    return value or None
+
+
+def validate_judge_settings() -> None:
+    """Raise ValueError when a judge limit setting is malformed (call before any request is sent)."""
+    get_judge_timeout()
+    get_judge_max_retries()
+    get_judge_max_tokens()
+
+
+def get_attacker_model() -> str:
+    """Attacker model for ``scan --attack``. Env: PROMPTHEUS_ATTACKER_MODEL (default: the judge model)."""
+    return (os.getenv("PROMPTHEUS_ATTACKER_MODEL") or "").strip() or get_judge_model()
+
+
+def get_attacker_base_url() -> str | None:
+    """Attacker endpoint. Env: PROMPTHEUS_ATTACKER_BASE_URL (default: the judge's base URL)."""
+    return (os.getenv("PROMPTHEUS_ATTACKER_BASE_URL") or "").strip() or get_judge_base_url()
+
+
+def get_attacker_api_key() -> str | None:
+    """Attacker API key. Env: PROMPTHEUS_ATTACKER_API_KEY.
+
+    Falls back to the judge key only when the attacker uses the judge's endpoint: a separate
+    PROMPTHEUS_ATTACKER_BASE_URL never receives the judge key (it may be another provider).
+    """
+    key = (os.getenv("PROMPTHEUS_ATTACKER_API_KEY") or "").strip()
+    if key:
+        return key
+    if (os.getenv("PROMPTHEUS_ATTACKER_BASE_URL") or "").strip():
+        return None
+    return get_judge_api_key()
+
+
+def get_max_attack_cost_usd() -> float | None:
+    """Cost cap (USD) for ``scan --attack`` attacker + judge calls. Env: PROMPTHEUS_MAX_ATTACK_COST_USD.
+
+    Raises ValueError when set but not a positive number (a cap never fails open).
+    """
+    return _get_strict_limit("PROMPTHEUS_MAX_ATTACK_COST_USD", float)
+
+
+def get_slack_bot_token() -> str | None:
     return os.getenv("SLACK_BOT_TOKEN")
 
 
-def get_slack_app_token() -> Optional[str]:
+def get_slack_app_token() -> str | None:
     """Socket Mode app-level token (starts with xapp-)."""
     return os.getenv("SLACK_APP_TOKEN")
 
@@ -284,7 +391,7 @@ class RuntimeConfig:
         value = _get_strict_limit("PROMPTHEUS_MAX_JUDGE_CALLS", int)
         return None if value is None else int(value)
 
-    def get_max_scan_files(self) -> Optional[int]:
+    def get_max_scan_files(self) -> int | None:
         """Optional max repository file count; when exceeded requires --confirm-large-scan. Env: PROMPTHEUS_MAX_SCAN_FILES."""
         raw = os.getenv("PROMPTHEUS_MAX_SCAN_FILES")
         if raw is None:
@@ -325,7 +432,7 @@ class RuntimeConfig:
             return {str(k): str(v) for k, v in stored.items()}
         return {}
 
-    def get_max_repo_mb(self) -> Optional[int]:
+    def get_max_repo_mb(self) -> int | None:
         """Optional max repository size in MB; when exceeded requires --confirm-large-scan. Env: PROMPTHEUS_MAX_REPO_MB."""
         raw = os.getenv("PROMPTHEUS_MAX_REPO_MB")
         if raw is None:
@@ -336,7 +443,7 @@ class RuntimeConfig:
             return None
         return value if value > 0 else None
 
-    def get_scan_timeout_seconds(self) -> Optional[int]:
+    def get_scan_timeout_seconds(self) -> int | None:
         """
         Optional timeout for agent scan in seconds. When set to 0 or "0", timeout is disabled (infinite wait).
         Env: PROMPTHEUS_SCAN_TIMEOUT_SECONDS (default: 3600 seconds = 1 hour).

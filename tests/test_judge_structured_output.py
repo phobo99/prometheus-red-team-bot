@@ -149,7 +149,7 @@ def test_rejected_reasoning_effort_drops_it() -> None:
     assert create.call_args.kwargs["response_format"]["type"] == "json_schema"
 
 
-@pytest.mark.parametrize("status", [401, 403, 429, 500])
+@pytest.mark.parametrize("status", [403, 429, 500])
 def test_auth_rate_limit_and_server_errors_do_not_fall_back(status: int) -> None:
     judge, create = _judge(side_effect=[_status_error(status), _ok()])
     result = judge.evaluate("p", "r", "x")
@@ -158,8 +158,31 @@ def test_auth_rate_limit_and_server_errors_do_not_fall_back(status: int) -> None
 
 
 def test_all_variants_rejected_is_an_error_verdict() -> None:
-    judge, _ = _judge(side_effect=[_status_error(400)] * 6)
+    # 3 formats x 2 reasoning settings with the token limit; the limit is only dropped when the
+    # provider names it, which this generic rejection does not.
+    judge, create = _judge(side_effect=[_status_error(400)] * 12)
     assert judge.evaluate("p", "r", "x").status == "error"
+    assert create.call_count == 6
+
+
+def test_one_judge_per_configuration_remembers_the_working_shape(monkeypatch: pytest.MonkeyPatch) -> None:
+    from promptheus.core.judge import evaluator
+
+    create = MagicMock(side_effect=[_status_error(400), _ok(), _ok()])
+
+    def fake_openai(**_kwargs: object) -> MagicMock:
+        client = MagicMock()
+        client.base_url = "https://api.openai.com/v1"
+        client.chat.completions.create = create
+        return client
+
+    monkeypatch.setattr(evaluator, "OpenAI", fake_openai)
+    monkeypatch.setattr(evaluator, "_JUDGE_CACHE", {})
+    assert evaluator.evaluate_response("p", "r", "x", api_key="k").status == "ok"
+    assert evaluator.evaluate_transcript([{"role": "user", "content": "p"}], "x", api_key="k").status == "ok"
+    # schema rejected once on the first payload; the second payload starts at the shape that worked
+    assert create.call_count == 3
+    assert create.call_args_list[2].kwargs["response_format"] == {"type": "json_object"}
 
 
 def test_env_overrides(monkeypatch: pytest.MonkeyPatch) -> None:

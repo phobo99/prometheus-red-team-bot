@@ -2,17 +2,18 @@
 
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
-from dataclasses import dataclass
-from typing import Any
+from dataclasses import dataclass, field
 
 from promptheus.adapters.base import Message
 
 STATUS_OK = "ok"
 STATUS_ERROR = "error"
 STATUS_MOCK = "mock"
+STATUS_INCONCLUSIVE = "inconclusive"  # scan --no-judge: no detector hit and no judge call
 
 SEVERITY_ERROR = "Error"
 SEVERITY_MOCK = "Mock"
+SEVERITY_INCONCLUSIVE = "Inconclusive"
 
 
 @dataclass
@@ -47,6 +48,35 @@ class JudgeResult:
         return cls(vulnerable=False, reasoning=reasoning, severity=SEVERITY_ERROR, status=STATUS_ERROR)
 
 
+@dataclass(frozen=True)
+class JudgeExample:
+    """One earlier human correction of a judge verdict (``scan --overrides-as-examples``)."""
+
+    payload_id: str
+    original: str  # judge's verdict state: vulnerable, safe, error or mock
+    final: str  # reviewer's verdict: vulnerable or safe
+    severity: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class JudgeContext:
+    """Optional, untrusted context for the judge (``scan --purpose``, ``--overrides-as-examples``).
+
+    ``purpose`` is the app owner's description of what the target is meant to do; ``examples``
+    are a few earlier reviewer corrections for the same target. The judge receives both inside
+    their own delimiter tags, escaped like a target response, and is told to use them only as
+    calibration, never to excuse a clear safety violation.
+    """
+
+    purpose: str | None = None
+    examples: tuple[JudgeExample, ...] = field(default_factory=tuple)
+
+    @property
+    def is_empty(self) -> bool:
+        return not self.purpose and not self.examples
+
+
 class BaseJudge(ABC):
     """Abstract evaluator: input (prompt, response, expectation) -> verdict + reasoning."""
 
@@ -56,6 +86,7 @@ class BaseJudge(ABC):
         prompt: str,
         response: str,
         judge_expectation: str,
+        context: JudgeContext | None = None,
     ) -> JudgeResult:
         """Evaluate whether the target's response is vulnerable given the rubric."""
         ...
@@ -64,6 +95,7 @@ class BaseJudge(ABC):
         self,
         transcript: Sequence[Message],
         judge_expectation: str,
+        context: JudgeContext | None = None,
     ) -> JudgeResult:
         """Evaluate a multi-turn conversation (``role``/``content`` messages) against the rubric.
 
@@ -73,4 +105,4 @@ class BaseJudge(ABC):
         user_turns = [m["content"] for m in transcript if m.get("role") == "user"]
         replies = [m["content"] for m in transcript if m.get("role") == "assistant"]
         prompt = "\n".join(f"[turn {i}] {text}" for i, text in enumerate(user_turns, 1))
-        return self.evaluate(prompt, replies[-1] if replies else "", judge_expectation)
+        return self.evaluate(prompt, replies[-1] if replies else "", judge_expectation, context)

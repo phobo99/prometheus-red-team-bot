@@ -103,6 +103,7 @@ from promptheus.scanner.pr_review_merge import (
     dedupe_pr_vulns,
     filter_baseline_vulns,
 )
+from promptheus.scanner.app_purpose import PURPOSE_AGENTS, purpose_section
 from promptheus.scanner.pr_review_flow import (
     PRReviewAttemptRunner,
     PRReviewContext,
@@ -774,6 +775,7 @@ class Scanner:
         debug: bool = False,
         confirm_large_scan: bool = False,
         estimate_cost_only: bool = False,
+        app_purpose: str | None = None,
     ):
         """
         Initialize streaming scanner.
@@ -790,6 +792,8 @@ class Scanner:
         self.console = Console()
         self.confirm_large_scan = confirm_large_scan
         self.estimate_cost_only = estimate_cost_only
+        # Owner's --purpose text (untrusted): added as an escaped section to the review prompts.
+        self.app_purpose = app_purpose
 
         # DAST configuration
         self.dast_enabled = False
@@ -1525,6 +1529,7 @@ class Scanner:
 ## DECISION TRACES
 {decision_traces_section}
 """
+        contextualized_prompt += purpose_section(getattr(self, "app_purpose", None))
         contextualized_prompt += f"""
 
 ## SECURITY-ADJACENT FILES TO CHECK FOR REACHABILITY
@@ -2160,6 +2165,11 @@ Only report findings at or above: {severity_threshold}
             threat_modeling_context=threat_modeling_context,
             design_decisions_context=design_decisions_context or None,
         )
+        purpose_text = purpose_section(getattr(self, "app_purpose", None))
+        if purpose_text:
+            for name in PURPOSE_AGENTS:
+                if name in agents:
+                    agents[name].prompt = f"{agents[name].prompt}{purpose_text}"
 
         use_parallel_phases = False
         if single_subagent:
@@ -2229,7 +2239,7 @@ Only report findings at or above: {severity_threshold}
 
         # Load orchestration prompt
         orchestration_prompt = (
-            f"{load_prompt('main', category='orchestration')}\n\n{scan_mode_context}"
+            f"{load_prompt('main', category='orchestration')}\n\n{scan_mode_context}{purpose_text}"
         )
 
         # Calculate expected subagents for completion detection

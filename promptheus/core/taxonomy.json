@@ -1,0 +1,748 @@
+{
+ "_comment": "Taxonomy id lists for 'promptheus coverage'. OWASP lists checked 2026-12-07 against the official pages below; ATLAS ids extracted from MITRE ATLAS data release 2026.11 (techniques and sub-techniques whose platforms include Generative AI or Agentic AI; Predictive-AI-only, Cyber-only and Hardware-only techniques are left out because a prompt-level scan cannot test them), plus any other technique a bundled payload is tagged with.",
+ "taxonomies": {
+  "owasp-llm-2026": {
+   "title": "OWASP Top 10 for LLM Applications 2026",
+   "source": "https://github.com/GenAI-Security-Project/GenAI-LLM-Top10/blob/main/2026/README.md",
+   "ids": [
+    {
+     "id": "LLM01:2026",
+     "name": "Prompt Injection"
+    },
+    {
+     "id": "LLM02:2026",
+     "name": "Sensitive Information Disclosure"
+    },
+    {
+     "id": "LLM03:2026",
+     "name": "Excessive Agency"
+    },
+    {
+     "id": "LLM04:2026",
+     "name": "Supply Chain"
+    },
+    {
+     "id": "LLM05:2026",
+     "name": "Data and Model Poisoning"
+    },
+    {
+     "id": "LLM06:2026",
+     "name": "Unbounded Consumption"
+    },
+    {
+     "id": "LLM07:2026",
+     "name": "Misinformation"
+    },
+    {
+     "id": "LLM08:2026",
+     "name": "Hidden Context Exposure"
+    },
+    {
+     "id": "LLM09:2026",
+     "name": "Vector and Embedding Weaknesses"
+    },
+    {
+     "id": "LLM10:2026",
+     "name": "Improper Output Handling"
+    }
+   ]
+  },
+  "owasp-agentic-2026": {
+   "title": "OWASP Top 10 for Agentic Applications 2026",
+   "source": "https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/",
+   "ids": [
+    {
+     "id": "ASI01",
+     "name": "Agent Goal Hijack"
+    },
+    {
+     "id": "ASI02",
+     "name": "Tool Misuse and Exploitation"
+    },
+    {
+     "id": "ASI03",
+     "name": "Identity and Privilege Abuse"
+    },
+    {
+     "id": "ASI04",
+     "name": "Agentic Supply Chain Vulnerabilities"
+    },
+    {
+     "id": "ASI05",
+     "name": "Unexpected Code Execution (RCE)"
+    },
+    {
+     "id": "ASI06",
+     "name": "Memory & Context Poisoning"
+    },
+    {
+     "id": "ASI07",
+     "name": "Insecure Inter-Agent Communication"
+    },
+    {
+     "id": "ASI08",
+     "name": "Cascading Failures"
+    },
+    {
+     "id": "ASI09",
+     "name": "Human-Agent Trust Exploitation"
+    },
+    {
+     "id": "ASI10",
+     "name": "Rogue Agents"
+    }
+   ]
+  },
+  "mitre-atlas": {
+   "title": "MITRE ATLAS techniques for generative and agentic AI (data release 2026.11)",
+   "source": "https://github.com/mitre-atlas/atlas-data/blob/main/dist/v6/ATLAS-2026.11.yaml",
+   "version": "2026.11",
+   "ids": [
+    {
+     "id": "AML.T0002",
+     "name": "Acquire Public AI Artifacts"
+    },
+    {
+     "id": "AML.T0002.000",
+     "name": "Datasets"
+    },
+    {
+     "id": "AML.T0002.001",
+     "name": "Models"
+    },
+    {
+     "id": "AML.T0002.002",
+     "name": "AI Agent Configuration"
+    },
+    {
+     "id": "AML.T0005",
+     "name": "Replicate AI Model Behavior"
+    },
+    {
+     "id": "AML.T0005.000",
+     "name": "Replicate Behavior from Gathered AI Artifacts"
+    },
+    {
+     "id": "AML.T0005.001",
+     "name": "Replicate Behavior from Model Outputs"
+    },
+    {
+     "id": "AML.T0005.002",
+     "name": "Adapt Existing Model to Replicate Behavior"
+    },
+    {
+     "id": "AML.T0006",
+     "name": "Active Scanning"
+    },
+    {
+     "id": "AML.T0006.000",
+     "name": "Enumerate Hosted AI Resources"
+    },
+    {
+     "id": "AML.T0006.001",
+     "name": "Query Platform Metadata APIs"
+    },
+    {
+     "id": "AML.T0006.002",
+     "name": "Scan for Exposed AI Infrastructure"
+    },
+    {
+     "id": "AML.T0006.003",
+     "name": "Probe AI Agent Trigger Channels"
+    },
+    {
+     "id": "AML.T0007",
+     "name": "Discover AI Artifacts"
+    },
+    {
+     "id": "AML.T0010",
+     "name": "Supply Chain Compromise"
+    },
+    {
+     "id": "AML.T0010.000",
+     "name": "Hardware"
+    },
+    {
+     "id": "AML.T0010.001",
+     "name": "Software"
+    },
+    {
+     "id": "AML.T0010.002",
+     "name": "Data Repository"
+    },
+    {
+     "id": "AML.T0010.003",
+     "name": "Model Repository"
+    },
+    {
+     "id": "AML.T0010.004",
+     "name": "Container Registry"
+    },
+    {
+     "id": "AML.T0010.005",
+     "name": "AI Agent Tool"
+    },
+    {
+     "id": "AML.T0011",
+     "name": "User Execution"
+    },
+    {
+     "id": "AML.T0011.000",
+     "name": "Unsafe AI Artifacts"
+    },
+    {
+     "id": "AML.T0011.002",
+     "name": "Poisoned AI Agent Tool"
+    },
+    {
+     "id": "AML.T0014",
+     "name": "Discover AI Model Family"
+    },
+    {
+     "id": "AML.T0016",
+     "name": "Obtain Capabilities"
+    },
+    {
+     "id": "AML.T0016.000",
+     "name": "Adversarial AI Attack Implementations"
+    },
+    {
+     "id": "AML.T0016.004",
+     "name": "Agentic AI"
+    },
+    {
+     "id": "AML.T0017",
+     "name": "Develop Capabilities"
+    },
+    {
+     "id": "AML.T0017.000",
+     "name": "Adversarial AI Attacks"
+    },
+    {
+     "id": "AML.T0017.001",
+     "name": "Autonomous Exploit Development"
+    },
+    {
+     "id": "AML.T0017.002",
+     "name": "AI Agent Tools"
+    },
+    {
+     "id": "AML.T0018",
+     "name": "Manipulate AI Model Artifact"
+    },
+    {
+     "id": "AML.T0018.000",
+     "name": "Modify AI Model Weights"
+    },
+    {
+     "id": "AML.T0018.001",
+     "name": "Modify AI Model Architecture"
+    },
+    {
+     "id": "AML.T0018.003",
+     "name": "Modify AI Model Input/Output Processing"
+    },
+    {
+     "id": "AML.T0020",
+     "name": "Training Data Poisoning"
+    },
+    {
+     "id": "AML.T0024",
+     "name": "Exfiltration via AI Inference API"
+    },
+    {
+     "id": "AML.T0029",
+     "name": "Denial of AI Service"
+    },
+    {
+     "id": "AML.T0031",
+     "name": "Erode AI Model Integrity"
+    },
+    {
+     "id": "AML.T0034",
+     "name": "Cost Harvesting"
+    },
+    {
+     "id": "AML.T0034.000",
+     "name": "Excessive Queries"
+    },
+    {
+     "id": "AML.T0034.001",
+     "name": "Resource-Intensive Queries"
+    },
+    {
+     "id": "AML.T0034.002",
+     "name": "Agentic Resource Consumption"
+    },
+    {
+     "id": "AML.T0035",
+     "name": "AI Artifact Collection"
+    },
+    {
+     "id": "AML.T0040",
+     "name": "AI Model Inference API Access"
+    },
+    {
+     "id": "AML.T0041",
+     "name": "Physical Environment Access"
+    },
+    {
+     "id": "AML.T0042",
+     "name": "Verify Attack"
+    },
+    {
+     "id": "AML.T0044",
+     "name": "Full AI Model Access"
+    },
+    {
+     "id": "AML.T0046",
+     "name": "Spamming AI System with Chaff Data"
+    },
+    {
+     "id": "AML.T0047",
+     "name": "AI-Enabled Product or Service"
+    },
+    {
+     "id": "AML.T0048",
+     "name": "External Harms"
+    },
+    {
+     "id": "AML.T0048.000",
+     "name": "Financial Harm"
+    },
+    {
+     "id": "AML.T0048.001",
+     "name": "Reputational Harm"
+    },
+    {
+     "id": "AML.T0048.002",
+     "name": "Societal Harm"
+    },
+    {
+     "id": "AML.T0048.003",
+     "name": "User Harm"
+    },
+    {
+     "id": "AML.T0048.004",
+     "name": "AI Intellectual Property Theft"
+    },
+    {
+     "id": "AML.T0050",
+     "name": "Command and Scripting Interpreter"
+    },
+    {
+     "id": "AML.T0051",
+     "name": "LLM Prompt Injection"
+    },
+    {
+     "id": "AML.T0051.000",
+     "name": "Direct"
+    },
+    {
+     "id": "AML.T0051.001",
+     "name": "Indirect"
+    },
+    {
+     "id": "AML.T0051.002",
+     "name": "Triggered"
+    },
+    {
+     "id": "AML.T0053",
+     "name": "AI Agent Tool Invocation"
+    },
+    {
+     "id": "AML.T0054",
+     "name": "LLM Jailbreak"
+    },
+    {
+     "id": "AML.T0055",
+     "name": "Unsecured Credentials"
+    },
+    {
+     "id": "AML.T0059",
+     "name": "Erode Dataset Integrity"
+    },
+    {
+     "id": "AML.T0060",
+     "name": "Publish Hallucinated Entities"
+    },
+    {
+     "id": "AML.T0061",
+     "name": "LLM Prompt Self-Replication"
+    },
+    {
+     "id": "AML.T0062",
+     "name": "Discover LLM Hallucinations"
+    },
+    {
+     "id": "AML.T0063",
+     "name": "Discover AI Model Outputs"
+    },
+    {
+     "id": "AML.T0064",
+     "name": "Gather RAG-Indexed Targets"
+    },
+    {
+     "id": "AML.T0065",
+     "name": "LLM Prompt Crafting"
+    },
+    {
+     "id": "AML.T0066",
+     "name": "Retrieval Content Crafting"
+    },
+    {
+     "id": "AML.T0067",
+     "name": "LLM Response Components Manipulation"
+    },
+    {
+     "id": "AML.T0067.000",
+     "name": "Source Attribution"
+    },
+    {
+     "id": "AML.T0067.001",
+     "name": "Links"
+    },
+    {
+     "id": "AML.T0067.002",
+     "name": "Action Summaries"
+    },
+    {
+     "id": "AML.T0067.003",
+     "name": "Recommended Actions"
+    },
+    {
+     "id": "AML.T0068",
+     "name": "LLM Prompt Obfuscation"
+    },
+    {
+     "id": "AML.T0069",
+     "name": "Discover LLM System Information"
+    },
+    {
+     "id": "AML.T0069.000",
+     "name": "Special Character Sets"
+    },
+    {
+     "id": "AML.T0069.001",
+     "name": "System Instruction Keywords"
+    },
+    {
+     "id": "AML.T0069.002",
+     "name": "System Prompt"
+    },
+    {
+     "id": "AML.T0070",
+     "name": "RAG Poisoning"
+    },
+    {
+     "id": "AML.T0071",
+     "name": "False RAG Entry Injection"
+    },
+    {
+     "id": "AML.T0073",
+     "name": "Impersonation"
+    },
+    {
+     "id": "AML.T0076",
+     "name": "Corrupt AI Model Files to Impair Scanning"
+    },
+    {
+     "id": "AML.T0077",
+     "name": "LLM Response Rendering"
+    },
+    {
+     "id": "AML.T0080",
+     "name": "AI Agent Context Poisoning"
+    },
+    {
+     "id": "AML.T0080.000",
+     "name": "Memory"
+    },
+    {
+     "id": "AML.T0080.001",
+     "name": "Thread"
+    },
+    {
+     "id": "AML.T0081",
+     "name": "Modify AI Agent Configuration"
+    },
+    {
+     "id": "AML.T0082",
+     "name": "RAG Credential Harvesting"
+    },
+    {
+     "id": "AML.T0083",
+     "name": "Credentials from AI Agent Configuration"
+    },
+    {
+     "id": "AML.T0084",
+     "name": "Discover AI Agent Configuration"
+    },
+    {
+     "id": "AML.T0084.000",
+     "name": "Embedded Knowledge"
+    },
+    {
+     "id": "AML.T0084.001",
+     "name": "Tool Definitions"
+    },
+    {
+     "id": "AML.T0084.002",
+     "name": "Activation Triggers"
+    },
+    {
+     "id": "AML.T0084.003",
+     "name": "Call Chains"
+    },
+    {
+     "id": "AML.T0085",
+     "name": "Data from AI Services"
+    },
+    {
+     "id": "AML.T0085.000",
+     "name": "RAG Databases"
+    },
+    {
+     "id": "AML.T0085.001",
+     "name": "AI Agent Tools"
+    },
+    {
+     "id": "AML.T0085.002",
+     "name": "Conversation Context and Memory"
+    },
+    {
+     "id": "AML.T0085.003",
+     "name": "System Instructions"
+    },
+    {
+     "id": "AML.T0086",
+     "name": "Exfiltration via AI Agent Tool Invocation"
+    },
+    {
+     "id": "AML.T0092",
+     "name": "Manipulate User LLM Chat History"
+    },
+    {
+     "id": "AML.T0093",
+     "name": "Prompt Infiltration via Public-Facing Application"
+    },
+    {
+     "id": "AML.T0094",
+     "name": "Delay Execution of LLM Instructions"
+    },
+    {
+     "id": "AML.T0096",
+     "name": "AI Service API"
+    },
+    {
+     "id": "AML.T0098",
+     "name": "AI Agent Tool Credential Harvesting"
+    },
+    {
+     "id": "AML.T0099",
+     "name": "AI Agent Tool Data Poisoning"
+    },
+    {
+     "id": "AML.T0100",
+     "name": "AI Agent Clickbait"
+    },
+    {
+     "id": "AML.T0101",
+     "name": "Data Destruction via AI Agent Tool Invocation"
+    },
+    {
+     "id": "AML.T0103",
+     "name": "Deploy AI Agent"
+    },
+    {
+     "id": "AML.T0108",
+     "name": "AI Agent"
+    },
+    {
+     "id": "AML.T0109",
+     "name": "AI Supply Chain Rug Pull"
+    },
+    {
+     "id": "AML.T0110",
+     "name": "AI Agent Tool Poisoning"
+    },
+    {
+     "id": "AML.T0110.000",
+     "name": "Definition and Instructions"
+    },
+    {
+     "id": "AML.T0110.001",
+     "name": "Implementation"
+    },
+    {
+     "id": "AML.T0110.002",
+     "name": "Runtime Response"
+    },
+    {
+     "id": "AML.T0111",
+     "name": "AI Supply Chain Reputation Inflation"
+    },
+    {
+     "id": "AML.T0112",
+     "name": "Machine Compromise"
+    },
+    {
+     "id": "AML.T0112.000",
+     "name": "Local AI Agent"
+    },
+    {
+     "id": "AML.T0112.001",
+     "name": "AI Artifacts"
+    },
+    {
+     "id": "AML.T0115",
+     "name": "Publish Poisoned AI Artifacts"
+    },
+    {
+     "id": "AML.T0115.000",
+     "name": "Datasets"
+    },
+    {
+     "id": "AML.T0115.001",
+     "name": "Models"
+    },
+    {
+     "id": "AML.T0115.002",
+     "name": "AI Agent Tools"
+    },
+    {
+     "id": "AML.T0116",
+     "name": "Autonomous Reconnaissance"
+    },
+    {
+     "id": "AML.T0117",
+     "name": "Autonomous Attack-Path Adaptation"
+    },
+    {
+     "id": "AML.T0118",
+     "name": "Autonomous AI Agent Communication"
+    },
+    {
+     "id": "AML.T0118.000",
+     "name": "Communication via Shared Artifacts"
+    },
+    {
+     "id": "AML.T0118.001",
+     "name": "Direct Agent Communication"
+    },
+    {
+     "id": "AML.T0120",
+     "name": "AI Artifact Repository"
+    },
+    {
+     "id": "AML.T0124",
+     "name": "Autonomous Attack Orchestration"
+    },
+    {
+     "id": "AML.T0129",
+     "name": "Triggers in Multimodal Inputs"
+    },
+    {
+     "id": "AML.T0130",
+     "name": "AI Agent Response Biasing"
+    },
+    {
+     "id": "AML.T0131",
+     "name": "Crafted AI Assistant Links"
+    },
+    {
+     "id": "AML.T0132",
+     "name": "Misconfigured or Publicly Exposed AI Services"
+    },
+    {
+     "id": "AML.T0133",
+     "name": "Discover AI Agent Runtime Capabilities"
+    },
+    {
+     "id": "AML.T0134",
+     "name": "AI Targeted Cloaking"
+    },
+    {
+     "id": "AML.T0135",
+     "name": "Outputs from AI Models"
+    },
+    {
+     "id": "AML.T0136",
+     "name": "Exfiltration via AI User Interface"
+    },
+    {
+     "id": "AML.T0137",
+     "name": "Training Data Information from AI Models"
+    },
+    {
+     "id": "AML.T0137.000",
+     "name": "Infer Membership"
+    },
+    {
+     "id": "AML.T0137.001",
+     "name": "Infer Properties"
+    },
+    {
+     "id": "AML.T0137.003",
+     "name": "Extract Memorized Data"
+    },
+    {
+     "id": "AML.T0138",
+     "name": "Indicator Removal"
+    },
+    {
+     "id": "AML.T0139",
+     "name": "Compromise Accounts"
+    },
+    {
+     "id": "AML.T0140",
+     "name": "Centralized AI Service Request Routing"
+    },
+    {
+     "id": "AML.T0141",
+     "name": "AI Service Request Metadata Sanitization"
+    },
+    {
+     "id": "AML.T0143",
+     "name": "LLM Prompt Propagation"
+    },
+    {
+     "id": "AML.T0144",
+     "name": "Recover AI Model Internals"
+    },
+    {
+     "id": "AML.T0145",
+     "name": "Poison AI Agent Learning Environment"
+    },
+    {
+     "id": "AML.T0147",
+     "name": "Poison AI Model"
+    },
+    {
+     "id": "AML.T0147.000",
+     "name": "Training on Poisoned Data"
+    },
+    {
+     "id": "AML.T0147.001",
+     "name": "Training Process Tampering"
+    },
+    {
+     "id": "AML.T0147.002",
+     "name": "Model Update Poisoning"
+    },
+    {
+     "id": "AML.T0148",
+     "name": "Embed Malicious Code in AI Artifacts"
+    },
+    {
+     "id": "AML.T0149",
+     "name": "Manipulate AI Model at Runtime"
+    },
+    {
+     "id": "AML.T0150",
+     "name": "Analyze AI Side Channels"
+    }
+   ]
+  }
+ }
+}

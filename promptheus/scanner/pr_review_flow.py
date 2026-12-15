@@ -288,6 +288,30 @@ class PRReviewAttemptRunner:
                     self._scanner.total_cost = current_total + float(message.total_cost_usd)
                 break
 
+    def _run_budget(self, state: PRReviewState, attempt_num: int, attempts: int) -> tuple[bool, float | None]:
+        """Per-attempt PROMPTHEUS_MAX_SCAN_COST_USD check: ``(stop, remaining budget or None = no cap)``.
+
+        The first attempt re-raises ScanBudgetExceeded (nothing to report); a later one stops the
+        loop so the review keeps the findings it already has and records a warning.
+        """
+        from promptheus.scanner.scanner import ScanBudgetExceeded
+
+        budget_for_next_run = getattr(self._scanner, "_budget_for_next_run", None)
+        if not callable(budget_for_next_run):
+            return False, None
+        try:
+            _cap, run_budget = budget_for_next_run()
+        except ScanBudgetExceeded as e:
+            if attempt_num == 1:
+                raise
+            state.attempts_run = attempt_num - 1
+            state.warnings.append(
+                f"PR review stopped after {attempt_num - 1}/{attempts} attempt(s): PROMPTHEUS_MAX_SCAN_COST_USD "
+                f"(${e.max_cost:.2f}) reached at ${e.total_cost:.2f}; later attempts did not run."
+            )
+            return True, None
+        return False, run_budget
+
     async def run_attempt_loop(
         self,
         ctx: PRReviewContext,
@@ -344,6 +368,10 @@ class PRReviewAttemptRunner:
                 if self.debug and attempt_candidate_cores_present:
                     logger.debug("PR pass requires explicit carried-chain revalidation")
 
+            stop, run_budget = self._run_budget(state, attempt_num, pr_review_attempts)
+            if stop:
+                break
+
             agents = create_agent_definitions(cli_model=self.model)
             attempt_prompt = f"{ctx.contextualized_prompt}{retry_suffix}"
             agents["pr-code-review"].prompt = attempt_prompt
@@ -375,6 +403,7 @@ class PRReviewAttemptRunner:
                 max_turns=config.get_max_turns(),
                 permission_mode="default",
                 model=self.model,
+                max_budget_usd=run_budget,
                 hooks={
                     "PreToolUse": [
                         self._hook_matcher_cls(hooks=[json_validation_hook]),
