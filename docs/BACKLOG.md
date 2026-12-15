@@ -184,7 +184,7 @@ Agreed 2026-12-07. Goal: free, local, bring-your-own-key versions of the feature
 ### P1: report enrichment, replay and CI gating
 
 1. [x] **Report enrichment and grade.** `Report.to_json()` carries `schema_version`, per-result `category`, `owasp`, `atlas`, clipped `prompt`/`response`, and `summary.grade` A-D with a documented rubric (null plus reason when the scan is incomplete).
-2. [x] **`promptheus diff OLD.json NEW.json`** (new_vulnerable / fixed / still_vulnerable / new_safe / skipped_or_error; exit 1 on any new_vulnerable) and **`scan --replay-from PREV.json`** (re-run only the payloads that were vulnerable at or above `--replay-min-severity`).
+2. [x] **`promptheus diff OLD.json NEW.json`** (new_vulnerable / fixed / still_vulnerable / new_safe / skipped_or_error; exit 3 on any new_vulnerable) and **`scan --replay-from PREV.json`** (re-run only the payloads that were vulnerable at or above `--replay-min-severity`).
 3. [x] **SARIF 2.1.0** (`--sarif PATH`), **`--fail-on {critical,high,medium,low,none}`** and a composite GitHub Action (`.github/actions/promptheus-scan`) with a scheduled example in `docs/ci.md`. Replaces "continuous monitoring" with a cron workflow.
 
 ### P2: smarter judge and remediation
@@ -216,6 +216,7 @@ Open follow-ups from P3 (not blocking):
 - `blocked_safe` with a hard block (403 page) is only a possible false positive, because the judge never sees what the app would have answered. Guardrails with a monitor mode give a cleaner signal.
 - Done: `--buff` with `--replay-from` adds variants of the replayed unbuffed payloads; recorded variants replay as they are and are never duplicated.
 - Live validation: run a template and an `openai-chat` target against a real staging app and a real provider (tool calls, `content_filter` blocks, session ids), and check detector false positives on real replies.
+- Live check for the judge fallbacks: a 400 only steps down when its message names a parameter or says "unsupported" (`_SHAPE_WORDS` in `promptheus/core/judge/evaluator.py`), and the token limit is only dropped when the message names it. Record each provider's real rejection text for `json_schema`, `json_object`, `reasoning_effort` and the token limit; add a word to `_SHAPE_WORDS` if a provider's text does not match.
 - Live check for the judge limits: confirm each provider accepts `max_tokens` / `max_completion_tokens` (OpenAI, Gemini, Groq, Claude compatibility layer, GLM, OpenRouter) and that a real 404 for an unknown model and a real 401 produce the `JudgeConfigError` message. Only fake servers were used so far.
 - Done (2026-12-08): agent mode and `pr-review` take `--purpose`, `--sarif`, `--fail-on` and a cost estimate; `pr-review` is capped by `PROMPTHEUS_MAX_SCAN_COST_USD` per attempt. Buffs, detectors, `--control-signal` and `--overrides` judge a live target's replies, so they do not apply to code review and are rejected there. The composite Action takes flags through `args`; no new inputs were added.
 

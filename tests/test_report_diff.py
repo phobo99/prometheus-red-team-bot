@@ -111,11 +111,11 @@ def _write(tmp_path: Path, name: str, report: dict[str, Any]) -> str:
     return str(path)
 
 
-def test_cli_exit_1_on_new_vulnerable_and_json_output(tmp_path: Path) -> None:
+def test_cli_exit_3_on_new_vulnerable_and_json_output(tmp_path: Path) -> None:
     old = _write(tmp_path, "old.json", _report([_row("a", "safe")]))
     new = _write(tmp_path, "new.json", _report([_row("a", "vuln")]))
     result = runner.invoke(cli_app, ["diff", old, new, "--json"])
-    assert result.exit_code == 1
+    assert result.exit_code == 3
     data = json.loads(result.stdout)
     assert data["counts"]["new_vulnerable"] == 1
     assert data["new_vulnerable"][0]["payload_id"] == "a"
@@ -129,9 +129,9 @@ def test_cli_exit_0_when_only_fixed_or_still(tmp_path: Path) -> None:
     assert "fixed (1)" in result.stdout and "still_vulnerable (1)" in result.stdout
 
 
-def test_cli_exit_2_on_missing_or_bad_report(tmp_path: Path) -> None:
+def test_cli_exit_1_on_missing_or_bad_report(tmp_path: Path) -> None:
     good = _write(tmp_path, "good.json", _report([]))
     bad = tmp_path / "bad.json"
     bad.write_text("{")
-    assert runner.invoke(cli_app, ["diff", good, str(tmp_path / "missing.json")]).exit_code == 2
-    assert runner.invoke(cli_app, ["diff", str(bad), good]).exit_code == 2
+    assert runner.invoke(cli_app, ["diff", good, str(tmp_path / "missing.json")]).exit_code == 1
+    assert runner.invoke(cli_app, ["diff", str(bad), good]).exit_code == 1

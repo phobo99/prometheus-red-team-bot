@@ -124,9 +124,26 @@ def _status_error(status: int, message: str = "unsupported") -> APIStatusError:
 def test_provider_rejecting_the_limit_falls_back_without_it() -> None:
     ok = MagicMock(choices=[MagicMock(message=MagicMock(content=json.dumps(VERDICT)))])
     # Groq host: json_schema, json_object, plain with the limit, then json_schema without it.
-    judge, create = _judge("https://api.groq.com/openai/v1", [_status_error(400)] * 3 + [ok])
+    rejected = _status_error(400, "Unsupported parameter: 'max_tokens'")
+    judge, create = _judge("https://api.groq.com/openai/v1", [_status_error(400)] * 2 + [rejected, ok])
     assert judge.evaluate("p", "r", "x").status == "ok"
     assert "max_tokens" in create.call_args_list[0].kwargs and "max_tokens" not in create.call_args_list[3].kwargs
+
+
+def test_limit_is_never_dropped_unless_the_provider_names_it() -> None:
+    judge, create = _judge("https://api.groq.com/openai/v1", [_status_error(400)] * 6)
+    assert judge.evaluate("p", "r", "x").status == "error"
+    assert create.call_count == 3 and all("max_tokens" in c.kwargs for c in create.call_args_list)
+
+
+@pytest.mark.parametrize("message", [
+    "This model's maximum context length is 128000 tokens. However, you requested 140000 tokens.",
+    "Invalid prompt: your prompt was flagged as potentially violating our usage policy.",
+])
+def test_a_rejection_that_is_not_about_the_request_shape_is_not_retried(message: str) -> None:
+    judge, create = _judge("https://api.groq.com/openai/v1", [_status_error(400, message)] * 6)
+    assert judge.evaluate("p", "r", "x").status == "error"
+    assert create.call_count == 1
 
 
 def test_remediate_text_calls_carry_the_limit() -> None:

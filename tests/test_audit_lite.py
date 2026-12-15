@@ -188,6 +188,13 @@ def test_cli_unknown_price_warns_and_strict_refuses(monkeypatch: pytest.MonkeyPa
     assert result.exit_code == 2 and "REFUSED" in result.output
 
 
+def test_cli_budget_that_trims_everything_refuses(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _env(monkeypatch)
+    result = runner.invoke(cli_app, ["scan", "-u", "http://127.0.0.1:9/chat", "--audit", "light", "--purpose",
+                                     str(_purpose(tmp_path)), "--audit-budget", "0"])
+    assert result.exit_code == 2 and "leaves nothing to send" in result.output
+
+
 def test_cli_full_audit_end_to_end(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     _env(monkeypatch)
     calls: list[str] = []

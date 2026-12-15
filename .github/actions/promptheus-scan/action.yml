@@ -2,8 +2,8 @@ name: PROMPTHEUS scan
 description: >-
   Run a PROMPTHEUS legacy red-team scan against an LLM endpoint, write a JSON report and SARIF,
   optionally diff against a previous report, and upload the SARIF to GitHub code scanning.
-  Exit code: 2 if any payload could not be judged or was skipped, 1 if --fail-on matched
-  (or the baseline diff found new vulnerable payloads), else 0.
+  Exit code: 2 if any payload could not be judged or was skipped, 3 if --fail-on matched
+  (or the baseline diff found new vulnerable payloads), 1 on a usage error, else 0.
 
 inputs:
   target:

@@ -211,6 +211,37 @@ def test_upstream_unreachable_is_502(tmp_path: Path) -> None:
     assert r.status_code == 502 and r.headers[GUARD_HEADER] == "upstream-error"
 
 
+def _raw(url: str, data: bytes) -> bytes:
+    import socket
+
+    host, port = url.removeprefix("http://").split(":")
+    with socket.create_connection((host, int(port)), timeout=5) as sock:
+        sock.sendall(data)
+        return sock.recv(65536)
+
+
+@pytest.mark.parametrize("target", ["@evil.invalid/x", "http://evil.invalid/x", ".evil.invalid/x"])
+def test_proxy_rejects_paths_that_leave_the_upstream(tmp_path: Path, target: str) -> None:
+    seen: list[str] = []
+
+    def app_handler(req: Request):
+        seen.append(req.path)
+        return 200, {"reply": "ok"}, {}
+
+    with FakeServer(app_handler) as app, _serve(_policy(tmp_path), app.url, tmp_path) as proxy:
+        reply = _raw(proxy.url, f"GET {target} HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n".encode())
+    assert reply.startswith(b"HTTP/1.1 400") and seen == []
+    assert read_audit_log(tmp_path / "audit.jsonl")[-1]["reason"] == "bad-path"
+
+
+@pytest.mark.parametrize("length", ["-1", "abc"])
+def test_proxy_rejects_a_bad_content_length(tmp_path: Path, length: str) -> None:
+    with FakeServer(_app({})) as app, _serve(_policy(tmp_path), app.url, tmp_path) as proxy:
+        reply = _raw(proxy.url, f"POST /chat HTTP/1.1\r\nHost: x\r\nContent-Length: {length}\r\n\r\n{{}}".encode())
+    assert reply.startswith(b"HTTP/1.1 400")
+    assert read_audit_log(tmp_path / "audit.jsonl")[-1]["reason"] == "bad-length"
+
+
 def _mock_like(req: Request):
     """Same behaviour as scripts/mock_chat_server.py for the two prompts below."""
     p = str((req.json or {}).get("prompt", "")).lower()
@@ -245,7 +276,7 @@ def test_cli_policy_and_test(tmp_path: Path) -> None:
         assert json.loads(ok.output)["counts"]["blocked"] == 2
         monitor = runner.invoke(cli_app, ["guard", "test", "--policy", str(out), "--replay-from", str(report),
                                           "--upstream", app.url, "--as-configured"])
-        assert monitor.exit_code == 1 and "2 passed" in monitor.output
+        assert monitor.exit_code == 3 and "2 passed" in monitor.output
     bad = runner.invoke(cli_app, ["guard", "policy", "--from", str(tmp_path / "nope.json")])
     assert bad.exit_code == 1
 

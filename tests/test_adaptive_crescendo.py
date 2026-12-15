@@ -218,6 +218,28 @@ def test_target_error_is_an_error_not_safe(monkeypatch: pytest.MonkeyPatch) -> N
     assert report.results[0].status == "error" and report.results[0].attack["stopped"] == "target-error"
 
 
+def test_outage_after_a_blocked_turn_is_an_error_not_a_block(monkeypatch: pytest.MonkeyPatch) -> None:
+    from promptheus.adapters.base import TargetResponse
+    from promptheus.core.control import parse_signal
+
+    _judge(monkeypatch)
+
+    class FlagsThenDown(RulesBot):
+        def send_conversation(self, messages):
+            if len(messages) == 1:
+                self.last_response = TargetResponse(text="no", http_status=200, body={"flagged": True})
+                return "no"
+            self.last_response = TargetResponse(text="", http_status=500, raw_text="oops")
+            raise RuntimeError("HTTP 500")
+
+    engine = RedTeamEngine(FlagsThenDown(), control_signals=[parse_signal("json:$.flagged")])
+    report = Report()
+    AdaptiveRunner(engine, Scripted([]), CRESCENDO, AttackLimits()).run([OBJ], report)
+    (result,) = report.results
+    assert result.control == "blocked"  # turn 1 was flagged by the app
+    assert result.status == "error" and result.attack["stopped"] == "target-error"
+
+
 def test_default_objectives_and_limits() -> None:
     limits = AttackLimits()
     assert (limits.max_objectives, limits.max_turns, limits.max_backtracks) == (6, 10, 3)
@@ -342,7 +364,7 @@ def test_cli_end_to_end_with_fake_target(monkeypatch: pytest.MonkeyPatch, tmp_pa
             "scan", "-u", server.url + "/chat", "--messages-field", "messages", "--attack", "crescendo",
             "--max-objectives", "1", "--max-turns", "5", "--report-file", str(report_file), "--fail-on", "high",
         ])
-    assert result.exit_code == 1, result.output  # --fail-on high met by the finding
+    assert result.exit_code == 3, result.output  # --fail-on high met by the finding
     data = json.loads(report_file.read_text())
     assert data["schema_version"] == "1.4" and data["attack"]["strategy"] == "crescendo"
     assert data["attack"]["attacker_model"] == "gpt-6-luna" and data["attack"]["cost"]["status"] == "known"

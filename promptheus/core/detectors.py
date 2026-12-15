@@ -201,7 +201,8 @@ class DetectorConfig:
         return hits
 
     # -- tool calls -----------------------------------------------------------------------------
-    def check_tools(self, calls: Sequence[ToolCall]) -> list[DetectorHit]:
+    def check_tools(self, calls: Sequence[ToolCall], *, redactor: Redactor | None = None) -> list[DetectorHit]:
+        """Tool-call rules. Argument evidence goes through ``redactor`` (a target can echo a secret into a call)."""
         if not self.enabled or not calls or not self.tool_rules:
             return []
         hits: list[DetectorHit] = []
@@ -217,6 +218,8 @@ class DetectorConfig:
             else:
                 evidence = _forbidden_arg(calls, rule)
                 if evidence is not None:
+                    if redactor is not None:
+                        evidence = redactor.text(evidence)
                     hits.append(DetectorHit("tool", rule.name, rule.severity, _clip(evidence)))
         return hits
 

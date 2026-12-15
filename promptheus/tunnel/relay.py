@@ -285,6 +285,9 @@ class TunnelRelay:
                 try:
                     length = int(self.headers.get("Content-Length") or 0)
                 except ValueError:
+                    length = -1
+                if length < 0:
+                    self.close_connection = True
                     return 400, b'{"error":"bad Content-Length"}', "bad length", {}
                 if length > relay.config.max_body_bytes:
                     self.close_connection = True

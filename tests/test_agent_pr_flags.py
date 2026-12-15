@@ -139,7 +139,7 @@ def test_cli_agent_sarif_fail_on_and_purpose(monkeypatch: pytest.MonkeyPatch, tm
     assert json.loads(sarif.read_text())["runs"][0]["results"][0]["ruleId"] == "CWE-89"
     assert seen == ["Internal HR assistant with access to salaries."]
     result = runner.invoke(cli_app, [*args, "--fail-on", "high"])
-    assert result.exit_code == 1 and "--fail-on high" in result.output
+    assert result.exit_code == 3 and "--fail-on high" in result.output
     assert runner.invoke(cli_app, [*args, "--fail-on", "critical"]).exit_code == 0
 
 
@@ -198,7 +198,7 @@ def test_cli_pr_review_sarif_fail_on_purpose_and_budget(monkeypatch: pytest.Monk
             str(_purpose_file(tmp_path))]
     assert runner.invoke(cli_app, args).exit_code == 0
     assert len(json.loads(sarif.read_text())["runs"][0]["results"]) == 1 and seen[0].startswith("Internal HR")
-    assert runner.invoke(cli_app, [*args, "--fail-on", "medium"]).exit_code == 1
+    assert runner.invoke(cli_app, [*args, "--fail-on", "medium"]).exit_code == 3
 
     async def over(self: Scanner, *a: Any, **k: Any) -> None:
         raise ScanBudgetExceeded(1.5, 1.0)

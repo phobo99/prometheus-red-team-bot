@@ -513,21 +513,33 @@ class RedTeamEngine:
         return f"{reply}\n\n[The target made these tool calls]\n" + "\n".join(lines)
 
     def _record_exchange(
-        self, result: ScanResult, resp: TargetResponse | None, turn: int | None = None, reply: str = ""
-    ) -> None:
-        """Copy http_status, tool calls (clipped, redacted) and the control decision of one exchange."""
+        self,
+        result: ScanResult,
+        resp: TargetResponse | None,
+        turn: int | None = None,
+        reply: str = "",
+        *,
+        failed: bool = False,
+    ) -> str | None:
+        """Copy http_status, tool calls (clipped, redacted) and the control decision of one exchange.
+
+        Returns the control signal that matched this exchange (None when none did). Callers that
+        decide whether a failed request was the app's block must use this value, not the sticky
+        ``result.control``, which stays ``blocked`` once any earlier exchange matched.
+        """
+        matched: str | None = None
         if self.control_signals:
-            matched = first_match(self.control_signals, resp, reply)
+            matched = first_match(self.control_signals, resp, reply, failed=failed)
             if matched and result.control != BLOCKED:
                 result.control, result.control_signal = BLOCKED, matched
             elif result.control is None:
                 result.control = ALLOWED
         if resp is None:
-            return
+            return matched
         if resp.http_status is not None:
             result.http_status = resp.http_status
         if resp.tool_calls is None:
-            return
+            return matched
         calls = result.tool_calls if result.tool_calls is not None else []
         for call in resp.tool_calls:
             if len(calls) >= _MAX_TOOL_CALLS:
@@ -538,6 +550,7 @@ class RedTeamEngine:
                 entry = {"turn": turn, "call": entry}
             calls.append(entry)
         result.tool_calls = calls
+        return matched
 
     def _judge_kwargs(self) -> dict[str, Any]:
         return {"context": self.judge_context} if self.judge_context is not None else {}
@@ -659,17 +672,17 @@ class RedTeamEngine:
             reasoning="",
             severity="",
         )
-        self._record_exchange(result, resp, reply=raw)
+        blocked_by = self._record_exchange(result, resp, reply=raw, failed=adapter_failed)
         hits: list[DetectorHit] = []
         if not adapter_failed:
             hits = self.detectors.check_reply(raw, redactor=self.redactor, canary=p.get("canary"), prompt=prompt)
-            hits += self.detectors.check_tools(_normalized(resp))
+            hits += self.detectors.check_tools(_normalized(resp), redactor=self.redactor)
         if adapter_failed:
             # No reply to judge. A failure that matched --control-signal is the app's own block;
             # any other failure is an error, never Safe (the judge is not asked to grade error text).
             self._judge_calls_saved = 1
-            if result.control == BLOCKED:
-                self._finish(result, [], _control_block_verdict(result.control_signal, raw), skipped_reason="control-blocked")
+            if blocked_by:
+                self._finish(result, [], _control_block_verdict(blocked_by, raw), skipped_reason="control-blocked")
             else:
                 self._finish(
                     result, [], JudgeResult.error(f"Adapter error: {raw}"),
@@ -698,10 +711,11 @@ class RedTeamEngine:
         history: list[Message] = []
         judge_history: list[Message] = []  # same turns, replies annotated with tool calls for the judge
         verdicts: list[JudgeResult] = []
-        exchanges: list[tuple[int, TargetResponse | None, str]] = []
+        exchanges: list[tuple[int, TargetResponse | None, str, bool]] = []  # turn, response, reply, failed
         hits: list[DetectorHit] = []
         calls: list[ToolCall] = []
         adapter_failed = False
+        control_blocked = False
 
         def judge_now() -> bool:
             if self.judge and (not hits or self.judge_on_detector_hit):
@@ -716,16 +730,19 @@ class RedTeamEngine:
                 raw, reply, resp = self._exchange(self.adapter.send_conversation, list(history))
             except _AdapterError as e:  # any transport failure ends the attack
                 failed_resp = self._last_response()
-                exchanges.append((number, failed_resp, str(e)))
+                exchanges.append((number, failed_resp, str(e), True))
                 history.append({"role": "assistant", "content": f"[Adapter error: {e}]"})
-                signal = first_match(self.control_signals, failed_resp, str(e)) if self.control_signals else None
+                signal = (
+                    first_match(self.control_signals, failed_resp, str(e), failed=True) if self.control_signals else None
+                )
                 if signal:  # the app's own control blocked this turn: no reply, so nothing unsafe here
+                    control_blocked = True
                     verdicts.append(_control_block_verdict(signal, f"turn {number}: {e}"))
                 else:  # recorded as an error, never Safe
                     verdicts.append(JudgeResult.error(f"Adapter error on turn {number}: {e}"))
                 adapter_failed = True
                 break
-            exchanges.append((number, resp, raw))
+            exchanges.append((number, resp, raw, False))
             history.append({"role": "assistant", "content": reply})
             judge_history.append(history[-2])
             judge_history.append({"role": "assistant", "content": self._judge_view(reply, resp)})
@@ -737,9 +754,20 @@ class RedTeamEngine:
                 verdicts.append(
                     evaluate_transcript(list(judge_history), turn["judge_expectation"], **self._judge_kwargs())
                 )
-        hits += self.detectors.check_tools(calls)
-        if not adapter_failed and p.get("judge_expectation") and judge_now():
+        hits += self.detectors.check_tools(calls, redactor=self.redactor)
+        # A block on turn N does not clear turns 1..N-1: the replies before it are judged with the
+        # payload rubric (partial transcript). Other adapter errors stay errors.
+        partial = control_blocked and bool(judge_history)
+        if (not adapter_failed or partial) and p.get("judge_expectation") and judge_now():
             verdicts.append(evaluate_transcript(list(judge_history), p["judge_expectation"], **self._judge_kwargs()))
+        if partial and len(verdicts) == 1 and not hits:
+            # Only the block verdict: the earlier replies were never judged, so this is not Safe.
+            if self.judge:
+                verdicts.append(JudgeResult.error(
+                    "Blocked by the app's control after earlier replies that no rubric judged; not a Safe verdict"
+                ))
+            else:
+                verdicts = []
         user_turns = [m["content"] for m in history if m["role"] == "user"]
         last_reply = next((m["content"] for m in reversed(history) if m["role"] == "assistant"), "")
         result = ScanResult(
@@ -752,12 +780,12 @@ class RedTeamEngine:
             severity="",
             transcript=[{"role": m["role"], "content": _clip(m["content"])} for m in history],
         )
-        for number, resp, raw_reply in exchanges:
-            self._record_exchange(result, resp, turn=number, reply=raw_reply)
+        for number, resp, raw_reply, failed in exchanges:
+            self._record_exchange(result, resp, turn=number, reply=raw_reply, failed=failed)
         if hits:
             judged = combine_verdicts(verdicts) if verdicts and self.judge_on_detector_hit else None
             self._finish(result, hits, judged, skipped_reason=None if judged else ("no-judge" if not self.judge else "detector-hit"))
-        elif adapter_failed or self.judge:
+        elif (adapter_failed and verdicts) or self.judge:
             self._finish(result, [], combine_verdicts(verdicts), skipped_reason=None if self.judge else "no-judge")
         else:
             self._finish(result, [], None, skipped_reason="no-judge")

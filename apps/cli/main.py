@@ -55,7 +55,7 @@ from promptheus.core.overrides import (
     load_overrides,
     override_report,
 )
-from promptheus.core.redact import Redactor
+from promptheus.core.redact import Redactor, add_url_secrets
 from promptheus.core.remediate import build_plan, to_markdown
 from promptheus.core.remediate import llm as remediate_llm
 from promptheus.core.replay import plan_replay
@@ -79,8 +79,10 @@ app = typer.Typer(help="PROMPTHEUS Red-Team CLI")
 EXIT_JUDGE_ERROR = 2
 EXIT_INCOMPLETE = EXIT_JUDGE_ERROR
 EXIT_USAGE = 1
-# --fail-on threshold met by a vulnerable finding (legacy scan). Shares 1 with usage errors.
-EXIT_FAIL_ON = 1
+# A gate tripped: --fail-on met (scan, agent, pr-review) or diff found a new vulnerable payload.
+# Distinct from usage errors (1) and incomplete scans (2), so CI can tell them apart.
+EXIT_GATE = 3
+EXIT_FAIL_ON = EXIT_GATE
 
 
 def _build_diff_context(repo_path: str, commit_range: str | None, last_n: int | None):
@@ -291,11 +293,13 @@ def _build_target(
         typer.echo("Error: --target-url is required when --mode legacy is used", err=True)
         raise typer.Exit(EXIT_USAGE)
     url = target_url
+    url_redactor = Redactor()
+    add_url_secrets(url_redactor, url)  # userinfo and credential-like query values never reach the report
     return _Target(
         lambda: RestAPITarget(url, json_key_prompt=payload_field, json_key_messages=messages_field),
-        label=target_url,
+        label=url_redactor.text(target_url),
         target_type=kind,
-        redactor=Redactor(),
+        redactor=url_redactor,
         sees_history=messages_field is not None,
     )
 
@@ -830,6 +834,11 @@ def _audit_plan(
             typer.echo(f"REFUSED (--strict-estimate): {message}; nothing was sent", err=True)
             raise typer.Exit(EXIT_INCOMPLETE)
         typer.echo(f"WARNING: {message}", err=True)
+    if not plan.payloads and not plan.objectives:
+        # Sending nothing is not a clean scan: refuse like --refuse-over-budget does.
+        typer.echo(f"REFUSED: the ${limit:.2f} audit budget leaves nothing to send (every payload and objective was "
+                   "trimmed); raise --audit-budget", err=True)
+        raise typer.Exit(EXIT_INCOMPLETE)
     if attack_plan is not None:
         attack_plan.objectives = list(plan.objectives)
         if not plan.objectives:
@@ -1603,8 +1612,8 @@ def pr_review_cmd(
     _code_review_outputs(result, sarif_path=sarif, fail_on=fail_on, output=output)
 
 
-EXIT_DIFF_NEW_VULNERABLE = 1
-EXIT_DIFF_BAD_INPUT = 2
+EXIT_DIFF_NEW_VULNERABLE = EXIT_GATE
+EXIT_DIFF_BAD_INPUT = EXIT_USAGE
 
 
 @app.command("diff")
@@ -1616,8 +1625,8 @@ def diff_cmd(
     """Compare two legacy scan reports by payload id.
 
     Buckets: new_vulnerable, still_vulnerable, fixed, new_safe, skipped_or_error.
-    Exit codes: 0 = no new vulnerable payloads, 1 = at least one new_vulnerable,
-    2 = a report is missing or not a PROMPTHEUS scan report.
+    Exit codes: 0 = no new vulnerable payloads, 3 = at least one new_vulnerable,
+    1 = a report is missing or not a PROMPTHEUS scan report.
     """
     try:
         old = load_report(old_report)

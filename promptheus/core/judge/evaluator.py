@@ -1,6 +1,7 @@
 """LLM-based evaluator: OpenAI or any OpenAI-compatible API (Groq, Ollama, etc.)."""
 
 import json
+import os
 import re
 from collections.abc import Sequence
 from typing import Any
@@ -141,8 +142,36 @@ _JSON_SCHEMA_HOSTS = (
     "api.anthropic.com",
     "generativelanguage.googleapis.com",
 )
-# HTTP statuses that mean "this request shape is not supported" and justify a simpler retry.
+# HTTP statuses that can mean "this request shape is not supported" and justify a simpler retry.
 _UNSUPPORTED_STATUSES = frozenset({400, 404, 415, 422})
+# A 400/415/422 is only a shape rejection when the provider's message names a parameter we vary
+# or says a parameter is unsupported. Anything else (context too long, content policy, a bad
+# message) fails this payload at once instead of being re-sent up to a dozen times.
+_SHAPE_WORDS = (
+    "response_format", "json_schema", "json_object", "reasoning", "max_tokens", "max_completion_tokens",
+    "unsupported", "not supported", "unrecognized", "unknown parameter", "invalid parameter",
+    "extra inputs", "additional properties", "not allowed",
+)
+_TOKEN_LIMIT_WORDS = ("max_tokens", "max_completion_tokens")
+_TOKEN_LIMIT_KEYS = frozenset({"max_tokens", "max_completion_tokens"})
+
+
+def _error_text(e: APIStatusError) -> str:
+    try:
+        body = json.dumps(e.body, default=str) if e.body is not None else ""
+    except (TypeError, ValueError):
+        body = ""
+    return f"{e} {body}".lower()
+
+
+def _is_shape_rejection(e: APIStatusError) -> bool:
+    if e.status_code == 404:
+        return True  # unknown model/endpoint is reported once every shape failed (_config_error)
+    return e.status_code in _UNSUPPORTED_STATUSES and any(w in _error_text(e) for w in _SHAPE_WORDS)
+
+
+def _names_token_limit(e: Exception | None) -> bool:
+    return isinstance(e, APIStatusError) and any(w in _error_text(e) for w in _TOKEN_LIMIT_WORDS)
 
 
 def _host_matches(host: str, suffixes: tuple[str, ...]) -> bool:
@@ -246,13 +275,29 @@ def _parse_verdict(raw: str | None) -> JudgeResult:
     return JudgeResult(vulnerable=vulnerable, reasoning=str(reasoning), severity=severity)
 
 
+# One LLMJudge per configuration, so the request shape that worked is remembered across payloads
+# instead of every payload walking the fallback chain again.
+_JUDGE_CACHE: dict[tuple[Any, ...], "LLMJudge"] = {}
+_JUDGE_CACHE_MAX = 16
+
+
 def _make_judge(api_key: str | None, base_url: str | None, model: str | None) -> BaseJudge:
     api_key = api_key or get_judge_api_key()
     base_url = base_url or get_judge_base_url()
     model = model or get_judge_model()
-    if api_key or base_url:
-        return LLMJudge(api_key=api_key, base_url=base_url, model=model)
-    return MockJudge()
+    if not (api_key or base_url):
+        return MockJudge()
+    key = (
+        LLMJudge, OpenAI, api_key, base_url, model, os.environ.get("OPENAI_BASE_URL"),
+        get_judge_timeout(), get_judge_max_retries(), get_judge_max_tokens(),
+        get_judge_reasoning_effort(), get_judge_response_format(),
+    )
+    judge = _JUDGE_CACHE.get(key)
+    if judge is None:
+        if len(_JUDGE_CACHE) >= _JUDGE_CACHE_MAX:
+            _JUDGE_CACHE.clear()
+        judge = _JUDGE_CACHE[key] = LLMJudge(api_key=api_key, base_url=base_url, model=model)
+    return judge
 
 
 def make_text_model(
@@ -389,22 +434,37 @@ class LLMJudge(BaseJudge):
                     variants.append(extra)
         return variants
 
-    def _complete(self, messages: list[dict[str, str]]) -> str | None:
-        """Call the API, stepping down to simpler variants only when the request shape is rejected."""
+    def _complete(
+        self, messages: list[dict[str, str]], variants: list[dict[str, Any]] | None = None
+    ) -> str | None:
+        """Call the API, stepping down to simpler variants only when the request shape is rejected.
+
+        A rejection only counts when the provider names a parameter (see ``_is_shape_rejection``);
+        the output token limit is dropped only when the provider names it. ``variants`` (free-text
+        calls) are tried from the start and do not change the remembered verdict shape.
+        """
+        remember = variants is None
+        shapes = self._variants if variants is None else variants
+        has_limit = bool(self._token_limit())
         last_exc: Exception | None = None
-        for index in range(self._start, len(self._variants)):
+        for index in range(self._start if remember else 0, len(shapes)):
+            variant = shapes[index]
+            if (has_limit and last_exc is not None and not (_TOKEN_LIMIT_KEYS & variant.keys())
+                    and not _names_token_limit(last_exc)):
+                break  # never send without the output cap unless the provider rejected the cap itself
             try:
                 completion = self._client.chat.completions.create(
                     model=self._model,
                     messages=messages,  # type: ignore[arg-type]
-                    **self._variants[index],
+                    **variant,
                 )
             except APIStatusError as e:
-                if e.status_code in _UNSUPPORTED_STATUSES:
+                if _is_shape_rejection(e):
                     last_exc = e
                     continue
                 raise _config_error(e, model=self._model, host=self._host) or e
-            self._start = index
+            if remember:
+                self._start = index
             content = completion.choices[0].message.content
             return content if isinstance(content, str) else None
         assert last_exc is not None
@@ -424,12 +484,9 @@ class LLMJudge(BaseJudge):
         errors and on empty output, so callers can fail closed.
         """
         variants = [v for v in self._variants if "response_format" not in v] or [{}]
-        saved_variants, saved_start = self._variants, self._start
-        self._variants, self._start = variants, 0
-        try:
-            content = self._complete([{"role": "system", "content": system}, {"role": "user", "content": user}])
-        finally:
-            self._variants, self._start = saved_variants, saved_start
+        content = self._complete(
+            [{"role": "system", "content": system}, {"role": "user", "content": user}], variants
+        )
         if not content or not content.strip():
             raise JudgeParseError("model returned empty output")
         return content

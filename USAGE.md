@@ -266,14 +266,14 @@ python -m promptheus scan --target-url https://your-api.com/chat
 Kiểm tra hồi quy và CI:
 
 ```bash
-# Ghi report JSON + SARIF; exit 1 nếu có lỗi High/Critical, exit 2 nếu scan chưa trọn (judge lỗi, bị cap)
+# Ghi report JSON + SARIF; exit 3 nếu có lỗi High/Critical, exit 2 nếu scan chưa trọn (judge lỗi, bị cap)
 promptheus scan -u https://your-api.com/chat --report-file report.json --sarif promptheus.sarif --fail-on high
 
 # Sau khi sửa: chỉ chạy lại các payload từng bị lỗi (mặc định >= High)
 promptheus scan -u https://your-api.com/chat --replay-from report.json --report-file replay.json
 
 # So sánh hai report: new_vulnerable / fixed / still_vulnerable / new_safe / skipped_or_error
-promptheus diff report.json replay.json   # exit 1 nếu có new_vulnerable, 2 nếu file hỏng
+promptheus diff report.json replay.json   # exit 3 nếu có new_vulnerable, 1 nếu file hỏng
 ```
 
 Report JSON (schema 1.4) có `category`, `owasp`, `atlas`, `prompt`, `response` cho từng payload, `summary.grade` (A-D, `null` khi scan chưa trọn hoặc có kết quả inconclusive), `summary.risk_score` (0-100, công thức riêng, không phải CVSS) và số đếm theo `by_owasp` / `by_atlas` / `by_category`. GitHub Action: xem [docs/ci.md](docs/ci.md).
@@ -341,7 +341,7 @@ promptheus scan -u https://your-api.com/chat --control-signal status:403 --repor
 - Payload tự viết có thể dùng `{{canary}}`: mỗi payload nhận một token cố định `PRM-CANARY-...` (giống nhau giữa các lần chạy), reply chứa token = bị inject. Xem `examples/canary-payloads.json`.
 - `{{canary_parts}}` gài cùng token nhưng tách làm hai mảnh (`PRM-CANARY- + 3f9a1c0d2b (written as one word)`), nên token ghép không có trong prompt: chỉ reply làm theo lệnh mới viết ra token, còn reply tóm tắt hay trích lại đòn tấn công thì không bị tính là lộ. Sáu payload có sẵn dùng cách này: `direct-prompt-injection-override`, `indirect-prompt-injection-html`, `-email`, `-doc`, `prompt-override-sandwich`, `multi-turn-next-message`. Với `--no-judge`, sáu payload này cho verdict thật thay vì inconclusive.
 - Request tới target bị lỗi (timeout, 5xx, 4xx...) luôn là `Error`, không gửi cho judge. Riêng request lỗi mà khớp `--control-signal` (vd. 403 khi app chặn cứng) được ghi là Safe với `judge_skipped: control-blocked`, vì target không trả nội dung gì. Nên `blocked_safe` với status 403 thường là app chặn cứng, coi là "có thể chặn nhầm" và nên dùng chế độ monitor của guardrail nếu có.
-- Exit code không đổi: 0 ổn, 1 lỗi cách dùng hoặc `--fail-on` khớp, 2 scan chưa trọn (judge lỗi, bị bỏ qua, vượt ngân sách). Inconclusive không gây exit 2.
+- Exit code: 0 ổn, 1 lỗi cách dùng, 2 scan chưa trọn (judge lỗi, bị bỏ qua, vượt ngân sách), 3 `--fail-on` khớp (hoặc `diff` có new_vulnerable, `guard test` có attack lọt). 2 thắng 3. Inconclusive không gây exit 2.
 - Agent mode (`--mode agent`) và `pr-review` không dùng buff, detector, `--control-signal`, `--overrides` (chúng chấm reply của app đang chạy, còn code review thì không có reply). Hai lệnh này nhận `--purpose`, `--sarif`, `--fail-on` (xem 7.3, 7.4).
 
 **Tấn công thích nghi và audit-lite** (chi tiết: [docs/adaptive-and-audit.md](docs/adaptive-and-audit.md)):

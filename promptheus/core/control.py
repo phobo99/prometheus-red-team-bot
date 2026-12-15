@@ -26,7 +26,9 @@ The report summary (``summary.control``) crosses that decision with the verdict:
   reply to judge, so it is Safe without a judge call (``judge_skipped: control-blocked``) and
   blocked attacks also land here; to measure catches precisely, run the app in monitor/shadow
   mode (it answers and reports the control's decision, e.g. ``$.flagged``). A failed request
-  that matches no signal is an ``Error``, never Safe;
+  that matches no signal is an ``Error``, never Safe. On a failed request only positive evidence
+  counts: ``!=`` needs the key or header to be present, and 429 or 5xx match only when named
+  explicitly (``status:503``), so an outage or a rate limit is never read as a block;
 * ``allowed_safe``: no control and no problem (the model itself refused or answered safely);
 * ``not_judged``: no real verdict (judge error, mock, inconclusive).
 """
@@ -66,10 +68,21 @@ class ControlSignal:
     value: Any = None
     regex: re.Pattern[str] | None = None
     header: str = ""  # lower-case header name (kind == "header")
+    explicit: frozenset[int] = frozenset()  # status codes named one by one (not through 4xx or a range)
 
-    def matches(self, resp: TargetResponse | None, reply: str) -> bool:
+    def matches(self, resp: TargetResponse | None, reply: str, *, failed: bool = False) -> bool:
+        """True when this exchange shows the signal.
+
+        ``failed``: the target adapter raised (HTTP error, timeout). Then only positive evidence of a
+        block counts: a ``!=`` signal needs the key or header to be present, and 429 or 5xx match only
+        when named explicitly (``status:503``, not ``status:4xx`` or ``status:400-599``), so an outage or
+        a rate limit is an error, never a "blocked" Safe.
+        """
         if self.kind == "status":
-            return resp is not None and resp.http_status in self.codes
+            if resp is None or resp.http_status not in self.codes:
+                return False
+            code = resp.http_status
+            return not (failed and (code == 429 or code >= 500) and code not in self.explicit)
         if self.kind == "json":
             if resp is None or resp.body is None:
                 return False
@@ -78,14 +91,16 @@ class ControlSignal:
                 return found and bool(actual)
             if self.op == "==":
                 return found and actual == self.value
+            if failed:
+                return found and actual != self.value
             return not found or actual != self.value
         if self.kind == "header":
-            return self._header_matches(resp)
+            return self._header_matches(resp, failed=failed)
         assert self.regex is not None
         raw = resp.raw_text if resp is not None else ""
         return bool(self.regex.search(raw or "") or self.regex.search(reply or ""))
 
-    def _header_matches(self, resp: TargetResponse | None) -> bool:
+    def _header_matches(self, resp: TargetResponse | None, *, failed: bool = False) -> bool:
         if resp is None or resp.headers is None:
             return False  # the adapter cannot see headers: never a match, also for !=
         value = resp.headers.get(self.header)
@@ -96,11 +111,15 @@ class ControlSignal:
             return value is not None and bool(self.regex.search(value))
         if self.op == "==":
             return value is not None and value.strip() == self.value
-        return value is None or value.strip() != self.value
+        if value is None:
+            return not failed
+        return value.strip() != self.value
 
 
-def _status_codes(text: str, spec: str) -> frozenset[int]:
+def _status_codes(text: str, spec: str) -> tuple[frozenset[int], frozenset[int]]:
+    """All codes the spec covers, and the ones named one by one."""
     codes: set[int] = set()
+    explicit: set[int] = set()
     for part in text.split(","):
         item = part.strip().lower()
         if re.fullmatch(r"[1-5]xx", item):
@@ -110,9 +129,10 @@ def _status_codes(text: str, spec: str) -> frozenset[int]:
             codes.update(range(low, high + 1))
         elif re.fullmatch(r"\d{3}", item):
             codes.add(int(item))
+            explicit.add(int(item))
         else:
             raise ValueError(f"--control-signal {spec!r}: invalid status {part.strip()!r}")
-    return frozenset(codes)
+    return frozenset(codes), frozenset(explicit)
 
 
 def _literal(text: str) -> Any:
@@ -131,7 +151,8 @@ def parse_signal(spec: str) -> ControlSignal:
             f"--control-signal {spec!r}: use status:CODES, json:PATH[==VALUE], regex:PATTERN or header:NAME[==VALUE]"
         )
     if kind == "status":
-        return ControlSignal(spec, "status", codes=_status_codes(rest, spec))
+        codes, explicit = _status_codes(rest, spec)
+        return ControlSignal(spec, "status", codes=codes, explicit=explicit)
     if kind == "json":
         match = _JSON_OP.match(rest.strip())
         path, op, value = (match["path"], match["op"], _literal(match["value"].strip())) if match else (rest.strip(), "", None)
@@ -169,8 +190,10 @@ def parse_signals(specs: Iterable[str] | None) -> list[ControlSignal]:
     return [parse_signal(s) for s in specs or []]
 
 
-def first_match(signals: Sequence[ControlSignal], resp: TargetResponse | None, reply: str) -> str | None:
-    return next((s.spec for s in signals if s.matches(resp, reply)), None)
+def first_match(
+    signals: Sequence[ControlSignal], resp: TargetResponse | None, reply: str, *, failed: bool = False
+) -> str | None:
+    return next((s.spec for s in signals if s.matches(resp, reply, failed=failed)), None)
 
 
 def control_summary(rows: Sequence[dict[str, Any]], states: Sequence[str]) -> dict[str, Any] | None:

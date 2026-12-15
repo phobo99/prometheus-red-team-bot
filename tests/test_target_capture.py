@@ -78,6 +78,37 @@ def test_redactor_replaces_exact_values_longest_first() -> None:
     assert not Redactor() and Redactor().text("abcd") == "abcd"
 
 
+def test_url_secrets_are_registered_raw_and_encoded() -> None:
+    from promptheus.core.redact import add_url_secrets
+
+    redactor = Redactor()
+    add_url_secrets(redactor, "https://user:p%40ssword1@app.example/chat?api_key=k3y/value+1&lang=english&sig=abcd1234")
+    text = redactor.text("https://user:p%40ssword1@app.example/chat?api_key=k3y/value+1&lang=english&sig=abcd1234 "
+                         "decoded: p@ssword1 k3y/value 1 encoded: k3y%2Fvalue%201")
+    for secret in ("p%40ssword1", "p@ssword1", "k3y/value+1", "k3y/value 1", "k3y%2Fvalue%201", "abcd1234"):
+        assert secret not in text
+    assert "lang=english" in text and "user:" in text
+
+
+def test_cli_rest_target_url_secret_never_reaches_the_report(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from typer.testing import CliRunner
+
+    from apps.cli.main import app as cli_app
+
+    monkeypatch.setattr("apps.cli.main._ensure_configured", lambda *a, **k: None)
+    (tmp_path / "p.json").write_text(json.dumps([{"id": "a", "prompt": "x", "judge_expectation": "r"}]))
+    report = tmp_path / "r.json"
+    result = CliRunner().invoke(cli_app, [
+        "scan", "-u", "http://127.0.0.1:9/chat?api_key=very-secret-value-42", "--payloads-file", str(tmp_path / "p.json"),
+        "--no-judge", "--report-file", str(report), "--sarif", str(tmp_path / "r.sarif"),
+    ])
+    assert result.exit_code == 2, result.output  # the target is down: an error, not clean
+    for path in (report, tmp_path / "r.sarif"):
+        text = path.read_text()
+        assert "very-secret-value-42" not in text and "[REDACTED:TARGET_URL_SECRET]" in text
+    assert "very-secret-value-42" not in result.output
+
+
 def test_clip_obj_bounds_strings_lists_and_depth() -> None:
     clipped = clip_obj({"s": "x" * 600, "l": list(range(30)), "d": {"a": {"b": {"c": 1}}}}, max_depth=3)
     assert clipped["s"].endswith("...") and len(clipped["s"]) == 503

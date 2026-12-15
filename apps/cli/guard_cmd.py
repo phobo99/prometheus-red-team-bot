@@ -21,8 +21,8 @@ from promptheus.guard.policy import (
 )
 
 EXIT_USAGE = 1
-EXIT_PASSED = 1
 EXIT_ERROR = 2
+EXIT_PASSED = 3  # an attack that worked before got through the guard (same code as scan --fail-on)
 
 guard_app = typer.Typer(help="Runtime guardrail proxy built from attacks that worked")
 

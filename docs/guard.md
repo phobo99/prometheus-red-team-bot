@@ -61,6 +61,6 @@ reply text are logged only with `--log-content` (clipped to 300 chars, redacted)
 - Replies are buffered, so streaming (SSE) responses arrive in one piece.
 - Signatures block exact replays and light rewordings, not new attacks. This is a seatbelt built from
   your own findings, not a general AI firewall.
-- `guard test` exits 1 when any replayed attack passed, 2 on errors. `--as-configured` uses the
+- `guard test` exits 3 when any replayed attack passed, 2 on errors, 1 on a usage error. `--as-configured` uses the
   policy's own mode instead of forcing enforce.
 - `--upstream tunnel://NAME` works with `promptheus tunnel serve` (see [tunnel.md](tunnel.md)).

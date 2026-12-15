@@ -13,9 +13,12 @@ corrupt reports, and such a value is not a usable secret anyway.
 
 from __future__ import annotations
 
+import re
 from typing import Any
+from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
 MIN_SECRET_CHARS = 4
+_SENSITIVE_QUERY_KEY = re.compile(r"(?i)key|token|secret|pass|auth|sig|credential|session")
 
 
 class Redactor:
@@ -59,6 +62,29 @@ class Redactor:
         if isinstance(value, (list, tuple)):
             return [self.obj(v) for v in value]
         return value
+
+
+def add_url_secrets(redactor: Redactor, url: str, name: str = "TARGET_URL") -> None:
+    """Register the secret parts of a target URL: the userinfo password and the values of query
+    parameters whose name looks like a credential (``api_key``, ``token``, ``sig``, ...), both as written
+    in the URL and decoded. The URL itself then reaches reports, SARIF and error text redacted."""
+    try:
+        parts = urlsplit(url)
+        password = parts.password
+    except ValueError:
+        return
+    values: list[str] = []
+    if password:
+        values += [password, unquote(password)]
+    for item in parts.query.split("&"):  # as written in the URL
+        key, _, raw = item.partition("=")
+        if raw and _SENSITIVE_QUERY_KEY.search(unquote(key)):
+            values.append(raw)
+    for key, value in parse_qsl(parts.query, keep_blank_values=False):  # decoded, and re-encoded
+        if _SENSITIVE_QUERY_KEY.search(key):
+            values += [value, quote(value, safe=""), quote(value)]
+    for value in values:
+        redactor.add(f"{name}_SECRET", value)
 
 
 def clip_obj(value: Any, *, max_str: int = 500, max_items: int = 20, max_depth: int = 6) -> Any:

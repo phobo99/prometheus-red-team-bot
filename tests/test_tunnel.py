@@ -169,6 +169,18 @@ def test_relay_limits_and_errors() -> None:
         assert httpx.post(f"{relay.http_url}/nope", json={}).status_code == 404
 
 
+@pytest.mark.parametrize("length", ["-1", "abc"])
+def test_relay_rejects_a_bad_content_length(length: str) -> None:
+    import socket
+
+    with FakeServer(chat) as app, tunnel(app.url) as (relay, _):
+        host, port = relay.http_url.removeprefix("http://").split(":")
+        with socket.create_connection((host, int(port)), timeout=5) as sock:
+            sock.sendall(f"POST /t/app/chat HTTP/1.1\r\nHost: x\r\nContent-Length: {length}\r\n\r\n{{}}".encode())
+            reply = sock.recv(65536)
+    assert reply.startswith(b"HTTP/1.1 400") and app.requests == []
+
+
 def test_bad_token_is_rejected_before_upgrade() -> None:
     with TunnelRelay(RelayConfig(token=TOKEN, agent_port=0, http_port=0), AuditLog(None)) as relay:
         agent = TunnelAgent(AgentConfig(target="http://127.0.0.1:9", connect=relay.agent_url, token="w" * 24),

@@ -54,7 +54,6 @@ from promptheus.core.adaptive.attacker import (
     parse_reply,
 )
 from promptheus.core.adaptive.objectives import Objective
-from promptheus.core.control import BLOCKED
 from promptheus.core.cost import (
     CHARS_PER_TOKEN,
     FREE,
@@ -292,9 +291,11 @@ class AdaptiveRunner:
             raw, reply, resp = engine._exchange(engine.adapter.send_conversation, list(state.history))
         except _AdapterError as e:
             failed: TargetResponse | None = engine._last_response()
-            engine._record_exchange(result, failed, turn=number, reply=str(e))
-            if result.control == BLOCKED and engine.control_signals:
-                text = f"[blocked by the app's control ({result.control_signal}): {e}]"
+            # Decide on this turn's own match: result.control stays "blocked" after any earlier block,
+            # and a later outage must still be an error.
+            matched = engine._record_exchange(result, failed, turn=number, reply=str(e), failed=True)
+            if matched:
+                text = f"[blocked by the app's control ({matched}): {e}]"
                 state.history.append({"role": "assistant", "content": text})
                 state.judge_history.append({"role": "assistant", "content": text})
                 return text, True
@@ -368,10 +369,10 @@ class AdaptiveRunner:
             entry["reply"] = _clip_log(last_reply)
             if last_blocked:
                 entry["blocked"] = True
-            if state.hits or engine.detectors.check_tools(state.calls):
+            if state.hits or engine.detectors.check_tools(state.calls, redactor=engine.redactor):
                 state.stopped = "detector-hit"
                 break
-        hits = state.hits + engine.detectors.check_tools(state.calls)
+        hits = state.hits + engine.detectors.check_tools(state.calls, redactor=engine.redactor)
         verdict = self._final_verdict(state, objective, report, max_judge_calls, hits)
         self._fill_result(result, objective, state, hits, verdict)
         return result

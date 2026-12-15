@@ -138,10 +138,10 @@ def test_cli_default_keeps_exit_zero_with_findings(monkeypatch: pytest.MonkeyPat
     assert _scan(path).exit_code == 0
 
 
-def test_cli_fail_on_high_exits_one(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_cli_fail_on_high_exits_three(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     path = _cli(monkeypatch, tmp_path, [JudgeResult(True, "x", "High")])
     result = _scan(path, "--fail-on", "high")
-    assert result.exit_code == EXIT_FAIL_ON == 1
+    assert result.exit_code == EXIT_FAIL_ON == 3
     assert "--fail-on high" in result.output
 
 

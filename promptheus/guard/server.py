@@ -24,6 +24,7 @@ from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Self
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -170,6 +171,16 @@ class GuardProxy:
         if h.command != "HEAD":
             h.wfile.write(body)
 
+    def _upstream_url(self, path: str) -> str | None:
+        """The upstream URL for a request path, or None when the path could leave the upstream host."""
+        if not path.startswith("/") or path.startswith("//") or "\\" in path:
+            return None
+        url = self.upstream + path
+        want, got = urlsplit(self.upstream), urlsplit(url)
+        if (got.scheme, got.hostname, got.port, got.username) != (want.scheme, want.hostname, want.port, want.username):
+            return None
+        return url
+
     def _block_body(self, request_id: str, decision: Decision) -> bytes:
         rules = [f.rule for f in decision.findings if f.action == BLOCK][:5]
         return json.dumps({"error": self.guard.policy.block_message, "blocked": True, "rules": rules,
@@ -199,7 +210,21 @@ class GuardProxy:
                 print(f"[guard] {entry['ts']} {decision} {h.command} {entry['path']} "
                       f"{','.join(f.rule for f in findings) or '-'}", flush=True)
 
-        length = int(h.headers.get("Content-Length") or 0)
+        target_url = self._upstream_url(h.path)
+        if target_url is None:
+            # Only origin-form paths ("/..."): "@evil.com/x" or an absolute URL would move the request
+            # to another host (SSRF through the proxy).
+            finish(400, json.dumps({"error": "bad request path"}).encode(),
+                   {"Content-Type": "application/json", "Connection": "close"}, "block", reason="bad-path")
+            return
+        try:
+            length = int(h.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = -1
+        if length < 0:
+            finish(400, json.dumps({"error": "bad Content-Length"}).encode(),
+                   {"Content-Type": "application/json", "Connection": "close"}, "block", reason="bad-length")
+            return
         if length > self.config.max_body_bytes:
             finish(413, json.dumps({"error": "request body too large"}).encode(),
                    {"Content-Type": "application/json", "Connection": "close"}, "block", reason="body-too-large")
@@ -230,7 +255,7 @@ class GuardProxy:
 
         headers = {k: v for k, v in h.headers.items() if k.lower() not in _HOP}
         try:
-            upstream = self.client.request(h.command, self.upstream + h.path, content=raw or None, headers=headers)
+            upstream = self.client.request(h.command, target_url, content=raw or None, headers=headers)
         except httpx.HTTPError as e:
             finish(502, json.dumps({"error": "upstream unreachable", "request_id": request_id}).encode(),
                    {"Content-Type": "application/json"}, "upstream-error", error=f"{type(e).__name__}",

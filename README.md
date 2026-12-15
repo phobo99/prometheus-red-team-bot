@@ -101,7 +101,7 @@ never clean and the grade is `null`. That is useful only to test the pipeline.
 promptheus remediate --report report.json --markdown plan.md      # free playbook plan
 # ... change the app ...
 promptheus scan -u https://staging.example.com/api/chat --replay-from report.json --report-file after.json
-promptheus diff report.json after.json                            # exit 1 on new_vulnerable
+promptheus diff report.json after.json                            # exit 3 on new_vulnerable
 ```
 
 ---
@@ -295,14 +295,16 @@ and [docs/architecture.md](docs/architecture.md).
 | Exit | Meaning |
 |---|---|
 | `0` | Every payload got a real verdict and nothing reached `--fail-on` |
-| `1` | A finding at or above `--fail-on`, or a usage error (bad flag or input file) |
-| `2` | Incomplete: a judge or adapter error, a payload skipped by `--max-judge-calls`, `--refuse-over-budget` refused, or the judge provider rejected the model name or base URL (HTTP 404) or the key (HTTP 401). Wins over `1` |
+| `1` | A usage error (bad flag or input file) |
+| `2` | Incomplete: a judge or adapter error, a payload skipped by `--max-judge-calls`, `--refuse-over-budget` refused, an `--audit-budget` that leaves nothing to send, or the judge provider rejected the model name or base URL (HTTP 404) or the key (HTTP 401). Wins over `3` |
+| `3` | A finding at or above `--fail-on` (also agent mode and `pr-review`) |
 
 Mock and inconclusive results (no judge, or `--no-judge` without a hit) do not cause exit 2 but make
 the grade `null`; the GitHub Action fails a mock run unless `allow-mock: true`. On a judge 404 or
 401 the scan stops at the first judge call with a message naming the variable to fix, and writes no
 report. `promptheus diff`
-exits 1 on any `new_vulnerable` and 2 on a bad report; `remediate` exits 2 when the `--llm` step
+exits 3 on any `new_vulnerable` and 1 on a bad report; `guard test` exits 3 when a replayed attack
+passed; `remediate` exits 2 when the `--llm` step
 failed.
 
 ## Configuration

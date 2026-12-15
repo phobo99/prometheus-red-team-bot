@@ -9,10 +9,11 @@ This repository does not run the action on itself. Add the workflow below to the
 | Exit | Meaning |
 |---|---|
 | `0` | Every payload was judged and no finding reached `fail-on` (and no new vulnerable payload versus the baseline) |
-| `1` | A finding at or above `fail-on`, or `promptheus diff` found a `new_vulnerable` payload |
-| `2` | Incomplete scan: a judge error, a payload skipped by `--max-judge-calls`, or (unless `allow-mock: true`) a mock run with no judge configured. Always wins over `1` |
+| `1` | Usage error (bad flag, missing or broken input file) |
+| `2` | Incomplete scan: a judge error, a payload skipped by `--max-judge-calls`, or (unless `allow-mock: true`) a mock run with no judge configured. Always wins over `3` |
+| `3` | A finding at or above `fail-on`, or `promptheus diff` found a `new_vulnerable` payload |
 
-The same rules hold on the command line: `promptheus scan ... --fail-on high` exits `1` on a High or Critical finding, `2` when the scan is incomplete. Without `--fail-on` (default `none`) findings alone never change the exit code.
+The same rules hold on the command line: `promptheus scan ... --fail-on high` exits `3` on a High or Critical finding, `2` when the scan is incomplete, `1` on a usage error. Without `--fail-on` (default `none`) findings alone never change the exit code.
 
 ## Inputs
 
